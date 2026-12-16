@@ -1,0 +1,1107 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>산양삼의 터 찾기</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #b8dcef; }
+    body { font-family: "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; user-select: none;
+           -webkit-user-select: none; touch-action: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+    canvas { display: block; }
+
+    /* 위쪽 정보 막대: 점수 · 방향 · 남은 시간 */
+    #hud {
+      position: fixed; top: 12px; left: 0; right: 0;
+      display: flex; justify-content: center; gap: 12px;
+      pointer-events: none;
+    }
+    .pill {
+      background: rgba(255, 255, 255, 0.88); color: #2d4a22;
+      border-radius: 999px; padding: 8px 18px; font-size: 18px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); white-space: nowrap;
+    }
+    .pill b { font-size: 20px; }
+    #arrow { display: inline-block; color: #e0533a; font-size: 18px; }
+    #score.pop { color: #1e88e5; }
+    #time.low { color: #d32f2f; }
+
+    #toast {
+      position: fixed; top: 28%; left: 50%; transform: translate(-50%, -50%);
+      font-size: 28px; font-weight: bold; color: #fff;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+      opacity: 0; transition: opacity 0.3s; pointer-events: none; text-align: center;
+    }
+    #toast.show { opacity: 1; }
+
+    #help {
+      position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.35); color: #fff; font-size: 14px;
+      padding: 6px 14px; border-radius: 999px; pointer-events: none; white-space: nowrap;
+    }
+
+    #overlay {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      background: rgba(25, 55, 35, 0.45);
+    }
+    #overlay.hidden { display: none; }
+    .card {
+      background: #fffdf4; color: #33402b; border-radius: 22px;
+      padding: 28px 36px; max-width: 460px; text-align: center;
+      max-height: calc(100% - 24px); overflow-y: auto; box-sizing: border-box; margin: 0 12px;
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3); line-height: 1.6; word-break: keep-all;
+    }
+    .card h1 { margin: 0 0 10px; font-size: 30px; color: #3c7a2e; }
+    .card p { margin: 8px 0; font-size: 16px; }
+    .card .keys { background: #eef5e6; border-radius: 12px; padding: 10px; font-size: 15px; }
+    .card button {
+      margin-top: 16px; font: inherit; font-size: 18px; font-weight: bold;
+      background: #4caf50; color: #fff; border: none; border-radius: 999px;
+      padding: 10px 28px; cursor: pointer;
+    }
+    .card button:hover { background: #43a047; }
+
+    /* ===== 모바일 터치 조작: 왼쪽 조이스틱 · 오른쪽 점프 버튼 (터치 기기에서만 보임) ===== */
+    #touchUI { display: none; }
+    body.touch #touchUI { display: block; }
+    body.touch #help { display: none; }
+    #stickZone { position: fixed; left: 0; bottom: 0; width: 55%; height: 70%; }
+    #stickBase {
+      position: fixed; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.18); border: 3px solid rgba(255, 255, 255, 0.55);
+      pointer-events: none; opacity: 0.6; transition: opacity 0.15s;
+    }
+    #stickBase.active { opacity: 1; }
+    #stickKnob {
+      position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px;
+      border-radius: 50%; background: rgba(255, 255, 255, 0.9); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    }
+    #jumpBtn {
+      position: fixed; right: calc(28px + env(safe-area-inset-right)); bottom: calc(36px + env(safe-area-inset-bottom));
+      width: 96px; height: 96px; border-radius: 50%;
+      background: rgba(76, 175, 80, 0.85); border: 3px solid rgba(255, 255, 255, 0.8);
+      color: #fff; font-size: 20px; font-weight: bold;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); display: flex; align-items: center; justify-content: center;
+    }
+    #jumpBtn.on { background: rgba(56, 142, 60, 0.95); transform: scale(0.92); }
+
+    /* 좁은 화면(휴대폰)에서는 위쪽 정보 막대와 안내 카드를 작게 */
+    @media (max-width: 700px), (max-height: 500px) {
+      #hud { top: calc(6px + env(safe-area-inset-top)); gap: 5px; flex-wrap: wrap; padding: 0 6px; }
+      .pill { padding: 4px 10px; font-size: 13px; }
+      .pill b { font-size: 14px; }
+      #arrow { font-size: 13px; }
+      #toast { font-size: 19px; width: 90%; }
+      .card { padding: 16px 18px; border-radius: 16px; line-height: 1.45; }
+      .card h1 { font-size: 22px; margin-bottom: 6px; }
+      .card p { font-size: 14px; margin: 6px 0; }
+      .card .keys { font-size: 13px; padding: 8px; }
+      .card button { margin-top: 10px; font-size: 16px; padding: 8px 22px; }
+      #jumpBtn { width: 82px; height: 82px; font-size: 18px;
+                 right: calc(20px + env(safe-area-inset-right)); bottom: calc(26px + env(safe-area-inset-bottom)); }
+    }
+  </style>
+  <!-- three.js 를 jsDelivr 에서 버전 고정(0.170.0)으로 불러오는 import map -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <div class="pill"><b id="stage">1</b>단계</div>
+    <div class="pill">점수 <b id="score">0</b></div>
+    <div class="pill"><span id="arrow">▲</span> 우리 터까지 <b id="dist">0</b>m</div>
+    <div class="pill">남은 시간 <b id="time">1:30</b></div>
+    <div class="pill" id="boostPill" style="display:none">💧 <b>빨라짐!</b></div>
+  </div>
+  <div id="toast"></div>
+  <div id="touchUI">
+    <div id="stickZone"></div>
+    <div id="stickBase"><div id="stickKnob"></div></div>
+    <div id="jumpBtn">점프</div>
+  </div>
+  <div id="help">↑/W 앞으로 · ↓/S 뒤로 · ←→/A D 방향 돌리기 · 스페이스 점프</div>
+  <div id="overlay">
+    <div class="card">
+      <h1 id="ovTitle"></h1>
+      <div id="ovBody"></div>
+      <button id="ovButton"></button>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // 터치 화면(휴대폰·태블릿)인지 확인 → 화면 조이스틱과 점프 버튼을 보여줌
+    const IS_TOUCH = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+    if (IS_TOUCH) document.body.classList.add('touch');
+    const JUMP_WORD = IS_TOUCH ? '점프 버튼' : '스페이스';
+
+    // ===== 게임 설정 =====
+    const TIME_LIMIT = 90;               // 단계마다 제한 시간 1분 30초
+    const LIMIT = 135;                   // 산양삼이 다닐 수 있는 범위
+    // 단계별 출발 지점 · 목표 지점(우리 터) · 심마니 수 · 다람쥐 수
+    const STAGES = [
+      { start: { x: -105, z: 105 }, goal: { x: 100, z: -95 },  hunters: 16, squirrels: 0,  seed: 11 },
+      { start: { x: 105, z: 105 },  goal: { x: -100, z: -100 }, hunters: 12, squirrels: 16, seed: 22 },
+    ];
+    const GOAL_RADIUS = 4;
+    const PLAYER_SPEED = 8, TURN_SPEED = 2.6, JUMP_SPEED = 10, GRAVITY = 25;
+    const HUNTER_MAX = 16;
+    const HUNTER_WALK = 2.2, HUNTER_RUN = 6.2;
+    const SEE_RANGE = 18, NEAR_RANGE = 6, GIVE_UP_RANGE = 26;
+    const PENALTY = 15;                  // 심마니에게 잡히면 줄어드는 시간(초)
+    // 이슬방울: 점수 + 시간 + 잠깐 빨라짐
+    const DEW_SCORE = 10, DEW_TIME = 2, BOOST_TIME = 2.5, BOOST_MUL = 1.45;
+    // 다람쥐
+    const SQUIRREL_MAX = 16;
+    const SQ_HOP = 3.5, SQ_DASH = 12, SQ_SEE = 11, SQ_AIM = 0.5, SQ_DASH_TIME = 1.2, SQ_REST = 2.5;
+    const SQ_PENALTY = 6;                // 다람쥐에게 부딪히면 줄어드는 시간(초)
+
+    // 매번 같은 숲이 나오도록 정해진 씨앗값 난수
+    function mulberry32(a) {
+      return function () {
+        a |= 0; a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const rand = mulberry32(20261216);
+
+    // 땅 높이: 사인파를 겹쳐 만든 산, 가장자리는 높은 산맥
+    function rawHeight(x, z) {
+      let h = 7 * Math.sin(x * 0.018) * Math.cos(z * 0.022)
+            + 3.5 * Math.sin(x * 0.045 + 1.3) * Math.sin(z * 0.038 + 0.7)
+            + 1.2 * Math.sin(x * 0.12) * Math.cos(z * 0.1);
+      const e = Math.max(Math.abs(x), Math.abs(z));
+      if (e > 125) {
+        const t = Math.min((e - 125) / 60, 1);
+        h += t * t * 45 + t * 8 * Math.sin(x * 0.07) * Math.cos(z * 0.06);
+      }
+      return h;
+    }
+    // 단계마다 있는 산삼터(목표 지점)는 평평한 빈터
+    const CLEARINGS = STAGES.map(s => ({ x: s.goal.x, z: s.goal.z, h: rawHeight(s.goal.x, s.goal.z) }));
+    function heightAt(x, z) {
+      const h = rawHeight(x, z);
+      for (const c of CLEARINGS) {
+        const g = Math.hypot(x - c.x, z - c.z);
+        if (g < 14) return c.h + (h - c.h) * THREE.MathUtils.smoothstep(g, 6, 14);
+      }
+      return h;
+    }
+    // 출발·목표 지점 모두 (나무·이슬이 겹치지 않게 피할 곳)
+    const KEY_SPOTS = STAGES.flatMap(s => [{ ...s.start, goal: false }, { ...s.goal, goal: true }]);
+
+    // ===== 장면 =====
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xb8dcef);   // 하늘색 배경
+    scene.fog = new THREE.Fog(0xb8dcef, 30, 170);   // 깊은 산의 안개
+
+    // ===== 카메라 =====
+    // 주인공 뒤에서 부드럽게 따라가는 3인칭 카메라 (updateCamera 에서 움직임)
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 400);
+    // 휴대폰을 세로로 들면 화면이 좁으니 시야를 넓혀 줌
+    const fitCamera = () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.fov = camera.aspect < 1 ? 78 : 60;
+      camera.updateProjectionMatrix();
+    };
+    fitCamera();
+
+    // ===== 렌더러 =====
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, IS_TOUCH ? 1.5 : 2));   // 휴대폰은 조금 가볍게
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;              // 그림자 켜기
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    // ===== 빛 =====
+    // 하늘/땅 반사광: 전체를 부드럽게 밝힘
+    const hemiLight = new THREE.HemisphereLight(0xe6f6ff, 0x4f6b35, 1.3);
+    scene.add(hemiLight);
+
+    // 햇빛: 그림자를 만드는 방향광 (주인공 주변을 따라다님)
+    const sun = new THREE.DirectionalLight(0xfff4e0, 2.4);
+    sun.castShadow = true;
+    sun.shadow.mapSize.setScalar(IS_TOUCH ? 1024 : 2048);
+    Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 160 });
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.05;
+    scene.add(sun, sun.target);
+
+    // ===== 물체: 땅 =====
+    const terrainGeo = new THREE.PlaneGeometry(420, 420, 200, 200);
+    terrainGeo.rotateX(-Math.PI / 2);
+    {
+      const pos = terrainGeo.attributes.position;
+      const colors = [];
+      const grassA = new THREE.Color(0x5f9e3e), grassB = new THREE.Color(0x356b2c);
+      const rockC = new THREE.Color(0x857f70), c = new THREE.Color();
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), z = pos.getZ(i);
+        pos.setY(i, heightAt(x, z));
+        const n = 0.5 + 0.5 * Math.sin(x * 0.3) * Math.sin(z * 0.27);
+        c.lerpColors(grassA, grassB, n * 0.7);
+        const e = Math.max(Math.abs(x), Math.abs(z));
+        if (e > 135) c.lerp(rockC, Math.min((e - 135) / 40, 1));
+        colors.push(c.r, c.g, c.b);
+      }
+      terrainGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      terrainGeo.computeVertexNormals();
+    }
+    const terrain = new THREE.Mesh(
+      terrainGeo,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true })
+    );
+    terrain.receiveShadow = true;
+    scene.add(terrain);
+
+    // ===== 물체: 나무와 바위 (충돌용 원 목록 obstacles 도 함께 만듦) =====
+    const obstacles = [];
+    const dummy = new THREE.Object3D();
+    function randomSpot(range, keepAway, rng = rand) {
+      for (;;) {
+        const x = (rng() * 2 - 1) * range, z = (rng() * 2 - 1) * range;
+        if (KEY_SPOTS.every(p => Math.hypot(x - p.x, z - p.z) > keepAway + (p.goal ? 6 : 0))) return [x, z];
+      }
+    }
+    const PINES = 450, ROUNDS = 200, ROCKS = 120;
+    const trunkMesh = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.22, 0.32, 2.5, 6).translate(0, 1.25, 0),
+      new THREE.MeshStandardMaterial({ color: 0x6b4a2e, roughness: 1, flatShading: true }), PINES + ROUNDS);
+    const pineMat = new THREE.MeshStandardMaterial({ color: 0x2f6b3a, roughness: 0.9, flatShading: true });
+    const pineLow = new THREE.InstancedMesh(new THREE.ConeGeometry(1.8, 3.5, 7).translate(0, 3.9, 0), pineMat, PINES);
+    const pineTop = new THREE.InstancedMesh(new THREE.ConeGeometry(1.3, 2.8, 7).translate(0, 5.8, 0), pineMat, PINES);
+    const roundTop = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(1.8, 0).translate(0, 4.1, 0),
+      new THREE.MeshStandardMaterial({ color: 0x5aa845, roughness: 0.9, flatShading: true }), ROUNDS);
+    const rocks = new THREE.InstancedMesh(
+      new THREE.DodecahedronGeometry(1, 0),
+      new THREE.MeshStandardMaterial({ color: 0x8d8a80, roughness: 1, flatShading: true }), ROCKS);
+
+    let ti = 0;
+    for (let i = 0; i < PINES + ROUNDS; i++) {
+      const [x, z] = randomSpot(150, 8);
+      const s = 0.8 + rand() * 0.9;
+      dummy.position.set(x, heightAt(x, z) - 0.1, z);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(s, s, s);
+      dummy.updateMatrix();
+      trunkMesh.setMatrixAt(ti++, dummy.matrix);
+      if (i < PINES) { pineLow.setMatrixAt(i, dummy.matrix); pineTop.setMatrixAt(i, dummy.matrix); }
+      else roundTop.setMatrixAt(i - PINES, dummy.matrix);
+      obstacles.push({ x, z, r: 0.5 * s });
+    }
+    for (let i = 0; i < ROCKS; i++) {
+      const [x, z] = randomSpot(130, 8);
+      const s = 0.6 + rand() * 1.2;
+      dummy.position.set(x, heightAt(x, z) - 0.2 * s, z);
+      dummy.rotation.set(rand(), rand() * 6, rand());
+      dummy.scale.set(s, s * 0.7, s);
+      dummy.updateMatrix();
+      rocks.setMatrixAt(i, dummy.matrix);
+      obstacles.push({ x, z, r: 0.9 * s, top: heightAt(x, z) + 0.5 * s });   // top: 바위 꼭대기 높이 (점프로 넘을 수 있음)
+    }
+    for (const m of [trunkMesh, pineLow, pineTop, roundTop, rocks]) {
+      m.castShadow = true; m.receiveShadow = true; scene.add(m);
+    }
+
+    // ===== 물체: 주인공 산양삼 =====
+    function makeGinseng() {
+      const root = new THREE.Group();
+      const inner = new THREE.Group();        // 걸을 때 통통 튀는 부분
+      root.add(inner);
+      const skin = new THREE.MeshStandardMaterial({ color: 0xf2d7a2, roughness: 0.7 });
+      const black = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.3 });
+      const white = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const pink = new THREE.MeshStandardMaterial({ color: 0xff9aa8, roughness: 0.8 });
+      const green = new THREE.MeshStandardMaterial({ color: 0x3f8f3a, roughness: 0.7 });
+      const leafMat = new THREE.MeshStandardMaterial({ color: 0x4caf50, roughness: 0.6, side: THREE.DoubleSide });
+      const berryMat = new THREE.MeshStandardMaterial({ color: 0xe53935, emissive: 0x550000, roughness: 0.4 });
+
+      // 통통한 뿌리 몸통
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.45, 24, 18), skin);
+      body.scale.set(1, 1.25, 0.95);
+      body.position.y = 1.0;
+      inner.add(body);
+
+      // 다리 (잔뿌리)
+      const legGeo = new THREE.ConeGeometry(0.13, 0.65, 8).rotateX(Math.PI).translate(0, -0.32, 0);
+      const legs = [];
+      for (const s of [-1, 1]) {
+        const leg = new THREE.Mesh(legGeo, skin);
+        leg.position.set(0.18 * s, 0.62, 0);
+        inner.add(leg); legs.push(leg);
+      }
+      // 팔 (곁뿌리)
+      const armGeo = new THREE.CylinderGeometry(0.06, 0.03, 0.55, 6).translate(0, -0.27, 0);
+      const arms = [];
+      for (const s of [-1, 1]) {
+        const arm = new THREE.Mesh(armGeo, skin);
+        arm.position.set(0.38 * s, 1.15, 0);
+        arm.rotation.z = 0.9 * s;
+        inner.add(arm); arms.push(arm);
+      }
+      // 얼굴: 눈 · 반짝이 · 볼터치 · 웃는 입
+      for (const s of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), black);
+        eye.position.set(0.15 * s, 1.12, 0.38);
+        const shine = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), white);
+        shine.position.set(0.15 * s + 0.02, 1.15, 0.445);
+        const blush = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), pink);
+        blush.scale.set(1.3, 0.7, 0.4);
+        blush.position.set(0.27 * s, 0.98, 0.33);
+        inner.add(eye, shine, blush);
+      }
+      const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.015, 6, 12, Math.PI), black);
+      mouth.rotation.z = Math.PI;
+      mouth.position.set(0, 1.0, 0.42);
+      inner.add(mouth);
+
+      // 줄기 + 다섯 장 잎 세 갈래 + 빨간 열매
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.6, 6), green);
+      stem.position.y = 1.75;
+      inner.add(stem);
+      const crown = new THREE.Group();
+      crown.position.y = 2.0;
+      inner.add(crown);
+      const petioleGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.45, 5).rotateX(Math.PI / 2).translate(0, 0, 0.22);
+      const leafGeo = new THREE.SphereGeometry(0.5, 10, 6).scale(0.22, 0.04, 0.55).translate(0, 0, 0.27);
+      for (let a = 0; a < 3; a++) {
+        const pivot = new THREE.Group();
+        pivot.rotation.order = 'YXZ';
+        pivot.rotation.y = a * Math.PI * 2 / 3 + 0.5;
+        pivot.rotation.x = -0.45;
+        pivot.add(new THREE.Mesh(petioleGeo, green));
+        for (let k = -2; k <= 2; k++) {
+          const leaf = new THREE.Mesh(leafGeo, leafMat);
+          leaf.position.z = 0.45;
+          leaf.rotation.y = k * 0.5;
+          leaf.scale.setScalar(1 - Math.abs(k) * 0.15);
+          leaf.castShadow = true;
+          pivot.add(leaf);
+        }
+        crown.add(pivot);
+      }
+      for (let i = 0; i < 7; i++) {
+        const b = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), berryMat);
+        const ang = i * 1.2;
+        b.position.set(Math.cos(ang) * 0.08 * (i % 3), 0.1 + (i % 2) * 0.08, Math.sin(ang) * 0.08 * (i % 3));
+        crown.add(b);
+      }
+      root.traverse(o => { if (o.isMesh) o.castShadow = true; });
+      return { root, inner, legs, arms, crown };
+    }
+    const ginseng = makeGinseng();
+    scene.add(ginseng.root);
+
+    // ===== 물체: 심마니 =====
+    function makeHunter() {
+      const g = new THREE.Group();
+      const mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, flatShading: true });
+      const cloth = mat(0x6d7b52), pants = mat(0x4a4035), skin = mat(0xe8b98a), hat = mat(0xd9c27a), pack = mat(0x8a6a3a);
+
+      const legs = [], arms = [];
+      const legGeo = new THREE.BoxGeometry(0.28, 0.85, 0.3).translate(0, -0.42, 0);
+      const armGeo = new THREE.BoxGeometry(0.2, 0.8, 0.22).translate(0, -0.38, 0);
+      for (const s of [-1, 1]) {
+        const leg = new THREE.Mesh(legGeo, pants);
+        leg.position.set(0.2 * s, 0.85, 0);
+        g.add(leg); legs.push(leg);
+        const arm = new THREE.Mesh(armGeo, cloth);
+        arm.position.set(0.6 * s, 1.85, 0);
+        g.add(arm); arms.push(arm);
+      }
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 1.1, 10), cloth);
+      torso.position.y = 1.4;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.33, 16, 12), skin);
+      head.position.y = 2.25;
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.05, 20), hat);
+      brim.position.y = 2.5;
+      const top = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.42, 16), hat);
+      top.position.y = 2.72;
+      const bag = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.75, 0.35), pack);
+      bag.position.set(0, 1.55, -0.48);
+      g.add(torso, head, brim, top, bag);
+      for (const s of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), mat(0x222222));
+        eye.position.set(0.12 * s, 2.3, 0.29);
+        g.add(eye);
+      }
+      // 오른손에 든 지팡이 (마대)
+      const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.4, 6), mat(0x6b4a2a));
+      stick.position.set(0, -0.7, 0.15);
+      arms[1].add(stick);
+
+      g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+
+      // 들켰을 때 머리 위에 뜨는 빨간 느낌표
+      const alert = new THREE.Group();
+      const red = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.14), red);
+      bar.position.y = 0.38;
+      alert.add(bar, new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), red));
+      alert.position.y = 3.2;
+      alert.visible = false;
+      g.add(alert);
+
+      g.scale.setScalar(1.3);
+      return { group: g, legs, arms, alert };
+    }
+
+    // 심마니는 미리 만들어 두고, 단계가 시작될 때 자리를 정함 (placeStageCreatures)
+    const hunters = [];
+    for (let i = 0; i < HUNTER_MAX; i++) {
+      const h = makeHunter();
+      h.group.visible = false;
+      scene.add(h.group);
+      hunters.push(Object.assign(h, { active: false, hx: 0, hz: 0, x: 0, z: 0, yaw: 0, tx: 0, tz: 0, state: 'patrol', timer: 0, wait: 0, phase: 0, moving: 0 }));
+    }
+
+    // ===== 물체: 다람쥐 (2단계부터 등장) =====
+    function makeSquirrel() {
+      const root = new THREE.Group();
+      const inner = new THREE.Group();       // 깡충깡충 뛰는 부분
+      root.add(inner);
+      const mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 });
+      const fur = mat(0xb8682a), belly = mat(0xf3dcb4), dark = mat(0x1d1d1d), tailFur = mat(0xc97a36);
+
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.4, 16, 12), fur);
+      body.scale.set(0.9, 1.05, 1.2);
+      body.position.y = 0.5;
+      const tummy = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 10), belly);
+      tummy.scale.set(0.9, 1, 0.6);
+      tummy.position.set(0, 0.45, 0.25);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), fur);
+      head.position.set(0, 0.95, 0.3);
+      const snout = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 8), belly);
+      snout.position.set(0, 0.9, 0.55);
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), dark);
+      nose.position.set(0, 0.94, 0.68);
+      inner.add(body, tummy, head, snout, nose);
+      for (const s of [-1, 1]) {
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.22, 8), fur);
+        ear.position.set(0.15 * s, 1.25, 0.25);
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), dark);
+        eye.position.set(0.14 * s, 1.0, 0.54);
+        const foot = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), fur);
+        foot.scale.set(1, 0.6, 1.6);
+        foot.position.set(0.2 * s, 0.07, 0.15);
+        inner.add(ear, eye, foot);
+      }
+      // 크고 복슬복슬한 꼬리: 뒤로 뻗었다가 위로 올라가 달팽이집처럼 동그랗게 말림
+      const tail = new THREE.Group();
+      tail.position.set(0, 0.45, -0.4);
+      const puffGeo = new THREE.SphereGeometry(1, 12, 10);
+      const C_Y = 0.55, C_Z = -0.32, R0 = 0.55, TURNS = 2.1 * Math.PI, N = 28;
+      for (let i = 0; i < N; i++) {
+        const f = i / (N - 1);
+        const phi = -0.5 + f * (TURNS + 0.5);                 // 돌아가는 각도
+        const r = R0 * (1 - phi / (TURNS * 1.15));             // 안쪽으로 갈수록 작아지는 소용돌이
+        const puff = new THREE.Mesh(puffGeo, tailFur);
+        puff.position.set(0, C_Y - r * Math.cos(phi), C_Z - r * Math.sin(phi));
+        puff.scale.set(0.24 - f * 0.12, 0.21 - f * 0.11, 0.21 - f * 0.11);
+        tail.add(puff);
+      }
+      inner.add(tail);
+      root.traverse(o => { if (o.isMesh) o.castShadow = true; });
+      root.scale.setScalar(1.15);
+      return { root, inner, tail };
+    }
+    const squirrels = [];
+    for (let i = 0; i < SQUIRREL_MAX; i++) {
+      const s = makeSquirrel();
+      s.root.visible = false;
+      scene.add(s.root);
+      squirrels.push(Object.assign(s, { active: false, hx: 0, hz: 0, x: 0, z: 0, yaw: 0, tx: 0, tz: 0, state: 'roam', timer: 0, wait: 0, phase: 0, moving: 0 }));
+    }
+
+    // 단계에 맞게 심마니 · 다람쥐 자리 정하기 (단계마다 늘 같은 배치)
+    function placeStageCreatures(stage) {
+      const S = STAGES[stage], rng = mulberry32(S.seed * 1000 + 7);
+      const dx = S.goal.x - S.start.x, dz = S.goal.z - S.start.z, len = Math.hypot(dx, dz);
+      const nx = -dz / len, nz = dx / len;   // 출발→목표 선의 옆 방향
+      const alongPath = (t, spread) => {
+        const off = (rng() * 2 - 1) * spread;
+        return [S.start.x + dx * t + nx * off, S.start.z + dz * t + nz * off];
+      };
+      const clamp = v => THREE.MathUtils.clamp(v, -125, 125);
+      hunters.forEach((h, i) => {
+        h.active = i < S.hunters;
+        h.group.visible = h.active;
+        if (!h.active) return;
+        let x, z;
+        if (i < 2) {                          // 목표 근처를 지키는 심마니 둘
+          const a = i * Math.PI + 0.8;
+          x = S.goal.x + Math.cos(a) * 16; z = S.goal.z + Math.sin(a) * 16;
+        } else if (i < 10) {                  // 가는 길 곳곳의 심마니
+          [x, z] = alongPath(0.15 + (i - 2) / 8 * 0.75 + rng() * 0.05, 35);
+        } else {                              // 숲 여기저기를 도는 심마니
+          [x, z] = randomSpot(120, 40, rng);
+        }
+        h.hx = clamp(x); h.hz = clamp(z);
+      });
+      squirrels.forEach((s, i) => {
+        s.active = i < S.squirrels;
+        s.root.visible = s.active;
+        if (!s.active) return;
+        let x, z;
+        if (i < 12) [x, z] = alongPath(0.12 + i / 12 * 0.8 + rng() * 0.04, 22);   // 가는 길에 숨은 다람쥐
+        else [x, z] = randomSpot(120, 30, rng);
+        s.hx = clamp(x); s.hz = clamp(z);
+      });
+    }
+
+    // ===== 물체: 목표 지점 (빛기둥이 솟은 우리 터) =====
+    const goalGroup = new THREE.Group();      // 단계가 바뀌면 그 단계의 산삼터로 옮겨짐
+    scene.add(goalGroup);
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(GOAL_RADIUS, 0.25, 8, 48),
+      new THREE.MeshStandardMaterial({ color: 0xffd54f, emissive: 0xffb300, emissiveIntensity: 0.6 })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.2;
+    const glowDisk = new THREE.Mesh(
+      new THREE.CircleGeometry(GOAL_RADIUS, 48),
+      new THREE.MeshBasicMaterial({ color: 0xfff2a8, transparent: true, opacity: 0.35 })
+    );
+    glowDisk.rotation.x = -Math.PI / 2;
+    glowDisk.position.y = 0.06;
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.2, 2.2, 90, 24, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xfff6b0, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })
+    );
+    beam.position.y = 45;
+    goalGroup.add(ring, glowDisk, beam);
+    const sparkles = [];
+    const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfffde0 });
+    for (let i = 0; i < 12; i++) {
+      const s = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), sparkMat);
+      goalGroup.add(s); sparkles.push(s);
+    }
+    // 산삼터마다: 작은 꽃들 + 먼저 뿌리내린 산삼 가족 (땅에서 얼굴과 잎만 쏙 내밀고 있음)
+    const flowerColors = [0xff8fb1, 0xfff176, 0xb39ddb, 0xffffff];
+    const PLANTED_PER_CLEARING = 6, PLANT_SCALE = 0.62;
+    const planted = CLEARINGS.map(() => []);   // 산삼터별 심긴 산삼 목록
+    CLEARINGS.forEach((c, ci) => {
+      for (let i = 0; i < 24; i++) {
+        const a = rand() * Math.PI * 2, r = 5 + rand() * 6;
+        const fx = c.x + Math.cos(a) * r, fz = c.z + Math.sin(a) * r;
+        const fy = heightAt(fx, fz);
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 4), new THREE.MeshStandardMaterial({ color: 0x3f8f3a }));
+        stem.position.set(fx, fy + 0.25, fz);
+        const bloom = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), new THREE.MeshStandardMaterial({ color: flowerColors[i % 4] }));
+        bloom.position.set(fx, fy + 0.55, fz);
+        scene.add(stem, bloom);
+      }
+      for (let i = 0; i < PLANTED_PER_CLEARING; i++) {
+        const a = i / PLANTED_PER_CLEARING * Math.PI * 2 + 0.3, r = 6.5 + (i % 2) * 1.5;
+        const px = c.x + Math.cos(a) * r, pz = c.z + Math.sin(a) * r;
+        const g = makeGinseng();
+        g.root.scale.setScalar(PLANT_SCALE * (0.85 + (i % 3) * 0.12));
+        g.baseY = heightAt(px, pz) - 0.7 * g.root.scale.x;           // 몸통 아래는 흙 속에
+        g.root.position.set(px, g.baseY, pz);
+        g.root.rotation.y = Math.atan2(c.x - px, c.z - pz);           // 터 가운데를 바라봄
+        g.legs.forEach(l => (l.visible = false));
+        // 심긴 자리의 흙 둔덕
+        const mound = new THREE.Mesh(new THREE.SphereGeometry(0.75, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+          new THREE.MeshStandardMaterial({ color: 0x6b4a2e, roughness: 1 }));
+        mound.scale.y = 0.13;
+        mound.position.set(px, heightAt(px, pz) - 0.05, pz);
+        mound.receiveShadow = true;
+        scene.add(g.root, mound);
+        planted[ci].push(g);
+      }
+    });
+
+    // ===== 물체: 이슬방울 (모으면 점수) =====
+    const drops = [];
+    {
+      const geo = new THREE.SphereGeometry(0.3, 14, 10);
+      const mat = new THREE.MeshStandardMaterial({ color: 0x9be7ff, emissive: 0x2a8fd6, emissiveIntensity: 0.7, transparent: true, opacity: 0.85, roughness: 0.1 });
+      for (let i = 0; i < 45; i++) {
+        const [x, z] = randomSpot(120, 6);
+        const m = new THREE.Mesh(geo, mat);
+        m.castShadow = true;
+        m.userData.baseY = heightAt(x, z) + 0.9;
+        m.position.set(x, m.userData.baseY, z);
+        scene.add(m); drops.push(m);
+      }
+    }
+
+    // ===== 물체: 구름 =====
+    const clouds = [];
+    {
+      const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, fog: false });
+      const geo = new THREE.SphereGeometry(1, 12, 8);
+      for (let i = 0; i < 18; i++) {
+        const c = new THREE.Group();
+        for (let k = 0; k < 4; k++) {
+          const p = new THREE.Mesh(geo, mat);
+          p.position.set(k * 3 - 4.5, rand() * 1.5, rand() * 2);
+          p.scale.set(3 + rand() * 2, 2 + rand(), 2.5 + rand());
+          c.add(p);
+        }
+        c.position.set((rand() * 2 - 1) * 200, 55 + rand() * 15, (rand() * 2 - 1) * 200);
+        scene.add(c); clouds.push(c);
+      }
+    }
+
+    // ===== 게임 상태 =====
+    const P = { x: 0, z: 0, y: 0, vy: 0, yaw: 0, onGround: true, phase: 0 };
+    let state = 'ready';          // ready → play → clear(다음 단계로) / win(모두 성공) / lose
+    let stage = 0;                // 지금 단계 (0 = 1단계)
+    let goal = STAGES[0].goal;    // 지금 단계의 산삼터
+    let timeLeft = TIME_LIMIT, score = 0, stageStartScore = 0, dewCount = 0, invuln = 0, boost = 0, cheerTime = 0;
+    const keys = {};
+    const key = (...codes) => codes.some(c => keys[c]);
+
+    const $ = id => document.getElementById(id);
+    const ui = { score: $('score'), time: $('time'), dist: $('dist'), arrow: $('arrow'), toast: $('toast'),
+                 stage: $('stage'), boost: $('boostPill'),
+                 overlay: $('overlay'), title: $('ovTitle'), body: $('ovBody'), button: $('ovButton') };
+
+    let toastTimer = 0;
+    function toast(text, color = '#fff') {
+      ui.toast.textContent = text;
+      ui.toast.style.color = color;
+      ui.toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => ui.toast.classList.remove('show'), 1800);
+    }
+    function showOverlay(title, html, button) {
+      ui.title.textContent = title;
+      ui.body.innerHTML = html;
+      ui.button.textContent = IS_TOUCH ? button.replace(' (Enter)', '') : button;   // 휴대폰엔 Enter 키가 없으니 숨김
+      ui.overlay.classList.remove('hidden');
+    }
+    const fmtTime = s => { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+    const goalDistance = () => Math.hypot(P.x - goal.x, P.z - goal.z);
+
+    function pickPatrolTarget(h, range = 20) {
+      const a = Math.random() * Math.PI * 2, r = 5 + Math.random() * range;
+      h.tx = THREE.MathUtils.clamp(h.hx + Math.cos(a) * r, -LIMIT, LIMIT);
+      h.tz = THREE.MathUtils.clamp(h.hz + Math.sin(a) * r, -LIMIT, LIMIT);
+    }
+
+    // 단계 준비: 출발 위치 · 산삼터 · 심마니 · 다람쥐 · 이슬방울을 새로 놓음
+    function loadStage(n) {
+      stage = n;
+      const S = STAGES[n];
+      goal = S.goal;
+      goalGroup.position.set(goal.x, CLEARINGS[n].h, goal.z);
+      Object.assign(P, { x: S.start.x, z: S.start.z, y: heightAt(S.start.x, S.start.z), vy: 0, onGround: true,
+                         yaw: Math.atan2(goal.x - S.start.x, goal.z - S.start.z) });
+      timeLeft = TIME_LIMIT; dewCount = 0; invuln = 0; boost = 0; cheerTime = 0;
+      stageStartScore = score;
+      placeStageCreatures(n);
+      for (const h of hunters) {
+        Object.assign(h, { x: h.hx, z: h.hz, state: 'patrol', wait: Math.random() * 2, yaw: Math.random() * 6 });
+        pickPatrolTarget(h);
+      }
+      for (const s of squirrels) {
+        Object.assign(s, { x: s.hx, z: s.hz, state: 'roam', wait: Math.random() * 2, yaw: Math.random() * 6 });
+        pickPatrolTarget(s, 8);
+      }
+      for (const d of drops) d.visible = true;
+      ui.stage.textContent = n + 1;
+      updateCamera(0, true);
+    }
+
+    // Enter / 버튼: 지금 상태에 맞게 시작 · 다음 단계 · 다시 도전
+    function startGame() {
+      if (state === 'clear') loadStage(stage + 1);
+      else if (state === 'win') { score = 0; loadStage(0); }
+      else if (state === 'lose') { score = stageStartScore; loadStage(stage); }
+      state = 'play';
+      ui.overlay.classList.add('hidden');
+      toast(stage === 0 ? '우리 터를 찾아 출발!' : '2단계! 다람쥐를 조심하세요 🐿️');
+    }
+
+    function endGame(won) {
+      ui.boost.style.display = 'none';
+      if (won) {
+        const bonus = Math.ceil(timeLeft) * 5;
+        score += bonus;
+        cheerTime = 4;   // 산삼터의 산삼 가족이 폴짝폴짝 반겨줌
+        const summary = `<p>남은 시간 <b>${fmtTime(timeLeft)}</b> · 이슬방울 <b>${dewCount}개</b> · 시간 보너스 <b>+${bonus}</b></p>`;
+        if (stage < STAGES.length - 1) {
+          state = 'clear';
+          showOverlay(`${stage + 1}단계 성공!`,
+            `<p>산삼 가족이 사는 첫 번째 터에 도착했어요!</p>${summary}
+             <p style="font-size:20px">지금 점수 <b>${score}</b></p>
+             <div class="keys"><b>2단계 · 심마니 + 다람쥐 피하기</b><br>
+             더 깊은 숲 속 두 번째 터를 찾아가요.<br>
+             다람쥐가 멈칫하고 노려보면 곧 곧장 달려들어요.<br>옆으로 비키거나 점프해서 뛰어넘으세요! (${JUMP_WORD})<br>
+             부딪히면 시간 -${SQ_PENALTY}초</div>`, '2단계 시작 (Enter)');
+        } else {
+          state = 'win';
+          showOverlay('모든 터를 찾았어요!',
+            `<p>산양삼이 심마니와 다람쥐를 모두 피해 가족 곁에 뿌리를 내렸어요.</p>${summary}
+             <p style="font-size:22px">최종 점수 <b>${score}</b></p>`, '처음부터 다시 하기 (Enter)');
+        }
+      } else {
+        state = 'lose';
+        showOverlay('시간이 다 됐어요…',
+          `<p>산양삼이 아직 ${stage + 1}단계 터를 찾지 못했어요.</p>
+           <p>남은 거리 <b>${Math.round(goalDistance())}m</b> · 이슬방울 <b>${dewCount}개</b></p>
+           <p style="font-size:22px">점수 <b>${score}</b></p>`, `${stage + 1}단계 다시 도전 (Enter)`);
+      }
+    }
+
+    // 나무 · 바위와 겹치지 않게 밀어내기
+    function pushOut(e, r) {
+      for (const o of obstacles) {
+        if (o.top !== undefined && e.y !== undefined && e.y > o.top - 0.35) continue;   // 점프해서 바위보다 높으면 넘어가거나 올라섬
+        const dx = e.x - o.x, dz = e.z - o.z, rr = o.r + r;
+        if (Math.abs(dx) > rr || Math.abs(dz) > rr) continue;
+        const d = Math.hypot(dx, dz);
+        if (d < rr && d > 1e-4) { e.x = o.x + dx / d * rr; e.z = o.z + dz / d * rr; }
+      }
+      e.x = THREE.MathUtils.clamp(e.x, -LIMIT, LIMIT);
+      e.z = THREE.MathUtils.clamp(e.z, -LIMIT, LIMIT);
+    }
+
+    function lerpAngle(a, b, t) {
+      let d = (b - a) % (Math.PI * 2);
+      if (d > Math.PI) d -= Math.PI * 2;
+      if (d < -Math.PI) d += Math.PI * 2;
+      return a + d * t;
+    }
+
+    // ===== 주인공 움직임 =====
+    function updatePlayer(dt) {
+      // 키보드 + 화면 조이스틱(휴대폰)을 합쳐서 -1 ~ 1 사이 값으로
+      const clamp1 = v => Math.max(-1, Math.min(1, v));
+      const fwd = clamp1((key('KeyW', 'ArrowUp') ? 1 : 0) - (key('KeyS', 'ArrowDown') ? 1 : 0) + touch.fwd);
+      const turn = clamp1((key('KeyA', 'ArrowLeft') ? 1 : 0) - (key('KeyD', 'ArrowRight') ? 1 : 0) + touch.turn);
+      P.yaw += turn * TURN_SPEED * dt;
+      const speed = (fwd > 0 ? PLAYER_SPEED : PLAYER_SPEED * 0.55) * (boost > 0 ? BOOST_MUL : 1);  // 이슬 먹으면 잠깐 빨라짐
+      P.x += Math.sin(P.yaw) * fwd * speed * dt;
+      P.z += Math.cos(P.yaw) * fwd * speed * dt;
+      pushOut(P, 0.5);
+
+      if ((key('Space') || touch.jump) && P.onGround) { P.vy = JUMP_SPEED; P.onGround = false; }
+      P.vy -= GRAVITY * dt;
+      P.y += P.vy * dt;
+      // 바닥 높이: 땅, 또는 바위 위에 올라가 있으면 바위 꼭대기
+      let gy = heightAt(P.x, P.z);
+      for (const o of obstacles) {
+        if (o.top === undefined || P.y < o.top - 0.35 || Math.abs(P.x - o.x) > o.r || Math.abs(P.z - o.z) > o.r) continue;
+        if (Math.hypot(P.x - o.x, P.z - o.z) < o.r) gy = Math.max(gy, o.top);
+      }
+      if (P.y <= gy) { P.y = gy; P.vy = 0; P.onGround = true; }
+      else if (P.onGround && P.vy <= 0 && P.y - gy < 0.6) { P.y = gy; P.vy = 0; }  // 내리막에서 땅에 붙어 걷기
+      else P.onGround = false;
+
+      if (fwd !== 0 && P.onGround) P.phase += dt * 12 * Math.sign(fwd);
+      else P.phase *= 0.9;
+    }
+
+    // ===== 심마니 움직임 =====
+    function stepToward(h, tx, tz, speed, dt) {
+      const dx = tx - h.x, dz = tz - h.z, d = Math.hypot(dx, dz);
+      if (d < 0.05) return d;
+      const step = Math.min(d, speed * dt);
+      h.x += dx / d * step; h.z += dz / d * step;
+      h.yaw = lerpAngle(h.yaw, Math.atan2(dx, dz), 1 - Math.exp(-8 * dt));
+      h.moving = speed;
+      return d;
+    }
+
+    function caught(h) {
+      timeLeft = Math.max(0, timeLeft - PENALTY);
+      const dx = P.x - h.x, dz = P.z - h.z, d = Math.hypot(dx, dz) || 1;
+      P.x += dx / d * 10; P.z += dz / d * 10;   // 깜짝 놀라 멀리 튀어 도망
+      P.vy = 8; P.onGround = false;
+      pushOut(P, 0.5);
+      h.state = 'stun'; h.timer = 2.5;
+      invuln = 3;
+      toast(`심마니에게 들켰어요! 시간 -${PENALTY}초`, '#ffd0d0');
+    }
+
+    function updateHunters(dt) {
+      const canSee = state === 'play' && invuln <= 0;
+      for (const h of hunters) {
+        if (!h.active) continue;
+        h.moving = 0;
+        const dx = P.x - h.x, dz = P.z - h.z, d = Math.hypot(dx, dz);
+        if (h.state === 'stun') {                   // 놓쳐서 어리둥절
+          h.yaw += dt * 5;
+          if ((h.timer -= dt) <= 0) { h.state = 'patrol'; pickPatrolTarget(h); }
+        } else if (h.state === 'patrol') {          // 천천히 산을 뒤지는 중
+          if (canSee) {
+            const dot = (dx * Math.sin(h.yaw) + dz * Math.cos(h.yaw)) / (d || 1);
+            if (d < NEAR_RANGE || (d < SEE_RANGE && dot > 0.45)) {
+              h.state = 'alert'; h.timer = 0.6;
+              if (state === 'play') toast('심마니가 산양삼을 발견했어요!', '#ffe08a');
+            }
+          }
+          if (h.state === 'patrol') {
+            if (h.wait > 0) h.wait -= dt;
+            else if (stepToward(h, h.tx, h.tz, HUNTER_WALK, dt) < 0.5) { h.wait = 1 + Math.random() * 2; pickPatrolTarget(h); }
+          }
+        } else if (h.state === 'alert') {           // "어? 저기 산삼이다!"
+          h.yaw = lerpAngle(h.yaw, Math.atan2(dx, dz), 1 - Math.exp(-10 * dt));
+          if ((h.timer -= dt) <= 0) h.state = 'chase';
+          if (!canSee) h.state = 'patrol';
+        } else if (h.state === 'chase') {           // 뒤쫓는 중
+          if (!canSee || d > GIVE_UP_RANGE) { h.state = 'patrol'; pickPatrolTarget(h); }
+          else stepToward(h, P.x, P.z, HUNTER_RUN, dt);
+        }
+        pushOut(h, 0.6);
+        if ((h.state === 'chase' || h.state === 'alert') && canSee && d < 1.6 && P.y - heightAt(P.x, P.z) < 1.2) caught(h);
+
+        // 모습 갱신
+        h.alert.visible = h.state === 'alert' || h.state === 'chase';
+        h.phase += dt * h.moving * 2.2;
+        const swing = h.moving ? Math.sin(h.phase) * 0.6 : 0;
+        h.legs[0].rotation.x = swing; h.legs[1].rotation.x = -swing;
+        h.arms[0].rotation.x = -swing; h.arms[1].rotation.x = swing;
+        h.group.position.set(h.x, heightAt(h.x, h.z), h.z);
+        h.group.rotation.y = h.yaw;
+      }
+    }
+
+    // ===== 다람쥐 움직임 =====
+    // roam: 집 근처를 깡충깡충 · dash: 산양삼을 보면 쪼르르 돌진 · rest: 지쳐서 잠깐 쉼
+    function bumped(s) {
+      timeLeft = Math.max(0, timeLeft - SQ_PENALTY);
+      const dx = P.x - s.x, dz = P.z - s.z, d = Math.hypot(dx, dz) || 1;
+      P.x += dx / d * 6; P.z += dz / d * 6;   // 데굴데굴 튕겨 나감
+      P.vy = 7; P.onGround = false;
+      pushOut(P, 0.5);
+      s.state = 'rest'; s.timer = SQ_REST;
+      invuln = 2;
+      toast(`다람쥐가 잎을 갉아먹었어요! 시간 -${SQ_PENALTY}초`, '#ffd0d0');
+    }
+
+    function updateSquirrels(dt, t) {
+      const canSee = state === 'play' && invuln <= 0;
+      for (const s of squirrels) {
+        if (!s.active) continue;
+        s.moving = 0;
+        const dx = P.x - s.x, dz = P.z - s.z, d = Math.hypot(dx, dz);
+        if (s.state === 'roam') {
+          if (canSee && d < SQ_SEE) { s.state = 'aim'; s.timer = SQ_AIM; }
+          else if (s.wait > 0) s.wait -= dt;
+          else if (stepToward(s, s.tx, s.tz, SQ_HOP, dt) < 0.4) { s.wait = 0.4 + Math.random() * 1.2; pickPatrolTarget(s, 8); }
+        } else if (s.state === 'aim') {             // 멈칫! 산양삼 쪽을 노려봄 (이때 피할 준비)
+          s.yaw = lerpAngle(s.yaw, Math.atan2(dx, dz), 1 - Math.exp(-12 * dt));
+          if (!canSee) s.state = 'roam';
+          else if ((s.timer -= dt) <= 0) {          // 노린 방향으로 곧장 돌진 → 옆으로 비키거나 뛰어넘으면 피함
+            s.state = 'dash'; s.timer = SQ_DASH_TIME;
+            s.dirX = dx / (d || 1); s.dirZ = dz / (d || 1);
+            s.yaw = Math.atan2(s.dirX, s.dirZ);
+          }
+        } else if (s.state === 'dash') {
+          s.x += s.dirX * SQ_DASH * dt; s.z += s.dirZ * SQ_DASH * dt;
+          s.moving = SQ_DASH;
+          if ((s.timer -= dt) <= 0 || !canSee) { s.state = 'rest'; s.timer = SQ_REST; }
+        } else if (s.state === 'rest') {
+          if ((s.timer -= dt) <= 0) { s.state = 'roam'; pickPatrolTarget(s, 8); }
+        }
+        pushOut(s, 0.4);
+        // 땅에서 부딪혀야 맞음 → 점프하면 뛰어넘을 수 있어요
+        if (s.state === 'dash' && canSee && Math.hypot(P.x - s.x, P.z - s.z) < 1.1 && P.y - heightAt(P.x, P.z) < 0.9) bumped(s);
+
+        // 모습 갱신: 움직일 땐 깡충깡충, 쉴 땐 꼬리만 살랑살랑
+        s.phase += dt * (s.moving ? s.moving * 2.4 : 0);
+        s.inner.position.y = s.moving ? Math.abs(Math.sin(s.phase)) * (s.state === 'dash' ? 0.25 : 0.4) : 0;
+        s.tail.rotation.x = Math.sin(t * (s.state === 'rest' ? 3 : 8) + s.hx) * 0.2;
+        s.root.position.set(s.x, heightAt(s.x, s.z), s.z);
+        s.root.rotation.y = s.yaw;
+      }
+    }
+
+    // ===== 카메라 따라가기 =====
+    const camGoal = new THREE.Vector3(), lookAt = new THREE.Vector3(), lookGoal = new THREE.Vector3();
+    function updateCamera(dt, snap = false) {
+      const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
+      camGoal.set(P.x - fx * 7.5, P.y + 3.8, P.z - fz * 7.5);
+      const minY = heightAt(camGoal.x, camGoal.z) + 1.2;   // 언덕 속으로 파고들지 않게
+      if (camGoal.y < minY) camGoal.y = minY;
+      lookGoal.set(P.x, P.y + 1.4, P.z);
+      camera.position.lerp(camGoal, snap ? 1 : 1 - Math.exp(-4 * dt));
+      lookAt.lerp(lookGoal, snap ? 1 : 1 - Math.exp(-8 * dt));
+      camera.lookAt(lookAt);
+    }
+
+    function updateHUD() {
+      ui.score.textContent = score;
+      ui.time.textContent = fmtTime(timeLeft);
+      ui.time.classList.toggle('low', timeLeft <= 20);
+      ui.dist.textContent = Math.round(goalDistance());
+      ui.boost.style.display = boost > 0 && state === 'play' ? '' : 'none';
+      let rel = Math.atan2(goal.x - P.x, goal.z - P.z) - P.yaw;
+      rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+      ui.arrow.style.transform = `rotate(${-rel}rad)`;
+    }
+
+    // ===== 키보드 =====
+    addEventListener('keydown', e => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+      keys[e.code] = true;
+      if (e.code === 'Enter' && state !== 'play' && !e.repeat) startGame();
+    });
+    addEventListener('keyup', e => { keys[e.code] = false; });
+    addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+    ui.button.addEventListener('click', () => { ui.button.blur(); startGame(); });
+
+    // ===== 휴대폰 터치 조작 =====
+    // 왼쪽 화면 아무 데나 손가락을 대면 그 자리에 조이스틱이 생김: 위/아래 = 앞/뒤, 좌/우 = 방향 돌리기
+    const touch = { fwd: 0, turn: 0, jump: false };
+    const stickZone = $('stickZone'), stickBase = $('stickBase'), stickKnob = $('stickKnob'), jumpBtn = $('jumpBtn');
+    const STICK_R = 50;                  // 손잡이가 움직일 수 있는 거리(px)
+    let stickId = null, stickX = 0, stickY = 0;
+    function placeStickHome() {          // 손을 떼면 왼쪽 아래 기본 자리로
+      stickBase.style.left = (innerWidth < 700 ? 90 : 110) + 'px';
+      stickBase.style.top = (innerHeight - (innerWidth < 700 ? 90 : 110)) + 'px';
+    }
+    function moveKnob(dx, dy) {
+      const len = Math.hypot(dx, dy), k = len > STICK_R ? STICK_R / len : 1;
+      dx *= k; dy *= k;
+      stickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      const dead = v => (Math.abs(v) < 0.18 ? 0 : v);      // 살짝 건드린 건 무시
+      touch.fwd = dead(-dy / STICK_R);
+      touch.turn = dead(-dx / STICK_R);
+    }
+    function releaseStick() {
+      stickId = null;
+      touch.fwd = touch.turn = 0;
+      stickKnob.style.transform = '';
+      stickBase.classList.remove('active');
+      placeStickHome();
+    }
+    stickZone.addEventListener('pointerdown', e => {
+      if (stickId !== null) return;
+      stickId = e.pointerId; stickX = e.clientX; stickY = e.clientY;
+      try { stickZone.setPointerCapture(e.pointerId); } catch {}
+      stickBase.style.left = stickX + 'px';
+      stickBase.style.top = stickY + 'px';
+      stickBase.classList.add('active');
+      moveKnob(0, 0);
+      e.preventDefault();
+    });
+    stickZone.addEventListener('pointermove', e => {
+      if (e.pointerId === stickId) moveKnob(e.clientX - stickX, e.clientY - stickY);
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'])
+      stickZone.addEventListener(ev, e => { if (e.pointerId === stickId) releaseStick(); });
+
+    // 오른쪽 아래 점프 버튼 (누르고 있는 동안 점프)
+    const setJump = on => { touch.jump = on; jumpBtn.classList.toggle('on', on); };
+    jumpBtn.addEventListener('pointerdown', e => { try { jumpBtn.setPointerCapture(e.pointerId); } catch {} setJump(true); e.preventDefault(); });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) jumpBtn.addEventListener(ev, () => setJump(false));
+    addEventListener('blur', () => { releaseStick(); setJump(false); });
+    document.addEventListener('contextmenu', e => e.preventDefault());   // 길게 눌러도 메뉴가 뜨지 않게
+    placeStickHome();
+
+    // ===== 애니메이션 루프 =====
+    loadStage(0);
+    showOverlay('산양삼의 터 찾기',
+      `<p>깊고 넓은 산속,<br>작은 산양삼이 산삼 가족이 사는 터를 찾아 길을 나섰어요.</p>
+       <p>단계마다 <b>1분 30초 안에</b> 빛기둥이 솟은 <b>산삼터</b>에 도착하세요!<br>
+       1단계: 심마니 피하기 · 2단계: 심마니 + 다람쥐 피하기</p>
+       ${IS_TOUCH
+         ? `<div class="keys">왼쪽 화면을 손가락으로 밀기: 위 앞으로 · 아래 뒤로 · 좌우 방향 돌리기<br>
+            오른쪽 아래 <b>점프</b> 버튼 · 가로로 돌리면 더 넓게 보여요</div>`
+         : `<div class="keys">↑/W 앞으로 · ↓/S 뒤로<br>←→/A D 방향 돌리기 · 스페이스 점프</div>`}
+       <p>💧 이슬방울을 먹으면 <b>+${DEW_SCORE}점</b>, <b>시간 +${DEW_TIME}초</b>!<br>
+       그리고 <b>잠깐 빨라져요!</b><br>
+       심마니에게 잡히면 남은 시간이 ${PENALTY}초 줄어요.<br>
+       심마니 머리 위에 <b style="color:#e53935">!</b> 가 뜨면 얼른 도망치세요.</p>`, '시작하기 (Enter)');
+
+    const clock = new THREE.Clock();
+    renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
+
+      if (state === 'play') {
+        updatePlayer(dt);
+        timeLeft -= dt;
+        invuln = Math.max(0, invuln - dt);
+        boost = Math.max(0, boost - dt);
+        for (const d of drops) {   // 이슬방울 줍기: 점수 + 시간 + 잠깐 빨라짐
+          if (d.visible && Math.hypot(d.position.x - P.x, d.position.z - P.z) < 1.3 && Math.abs(d.position.y - (P.y + 1)) < 1.5) {
+            d.visible = false; score += DEW_SCORE; dewCount++;
+            timeLeft += DEW_TIME;
+            boost = BOOST_TIME;
+            toast(`💧 시간 +${DEW_TIME}초 · 잠깐 빨라져요!`, '#c8f0ff');
+            ui.score.classList.add('pop');
+            setTimeout(() => ui.score.classList.remove('pop'), 300);
+          }
+        }
+        if (goalDistance() < GOAL_RADIUS) endGame(true);
+        else if (timeLeft <= 0) { timeLeft = 0; endGame(false); }
+      }
+      updateHunters(dt);
+      updateSquirrels(dt, t);
+
+      // 산삼터에 심긴 산삼 가족: 잎이 살랑살랑, 도착하면 폴짝폴짝 반겨줌
+      cheerTime = Math.max(0, cheerTime - dt);
+      planted.forEach((list, ci) => list.forEach((g, i) => {
+        g.crown.rotation.z = Math.sin(t * 1.8 + i) * 0.08;
+        const cheering = ci === stage && (cheerTime > 0 || state === 'win');
+        if (cheering) {   // 반가워서 잎을 살랑살랑 크게 흔들어 줌
+          g.crown.rotation.z = Math.sin(t * 4 + i * 0.7) * 0.35;
+          g.crown.rotation.x = Math.sin(t * 3 + i) * 0.15;
+          g.crown.rotation.y = Math.sin(t * 2 + i) * 0.4;
+        } else {
+          g.crown.rotation.x = 0; g.crown.rotation.y = 0;
+        }
+      }));
+
+      // 산양삼 모습: 걷기 · 점프 · 잎 흔들림 · 이긴 뒤 폴짝폴짝
+      let bounce = Math.abs(Math.sin(P.phase)) * 0.12;
+      if (state === 'win' || state === 'clear') bounce = Math.abs(Math.sin(t * 6)) * 0.8;
+      ginseng.root.position.set(P.x, P.y, P.z);
+      ginseng.root.rotation.y = P.yaw;
+      ginseng.inner.position.y = bounce;
+      const legSwing = P.onGround ? Math.sin(P.phase) * 0.5 : 0.4;
+      ginseng.legs[0].rotation.x = legSwing;
+      ginseng.legs[1].rotation.x = P.onGround ? -legSwing : -0.4;
+      ginseng.arms[0].rotation.x = -legSwing * 0.8;
+      ginseng.arms[1].rotation.x = legSwing * 0.8;
+      ginseng.crown.rotation.z = Math.sin(t * 2.2) * 0.06;
+      ginseng.crown.rotation.x = Math.sin(t * 1.7) * 0.05;
+      ginseng.root.visible = invuln <= 0 || Math.floor(t * 10) % 2 === 0;  // 무적 시간엔 깜빡깜빡
+
+      // 목표 · 이슬 · 구름 움직임
+      ring.rotation.z = t * 0.5;
+      beam.material.opacity = 0.2 + Math.sin(t * 2) * 0.06;
+      sparkles.forEach((s, i) => {
+        const a = t * 0.8 + i * Math.PI * 2 / sparkles.length;
+        s.position.set(Math.cos(a) * 3, 1 + ((t * 0.6 + i * 0.37) % 4), Math.sin(a) * 3);
+      });
+      for (const d of drops) {
+        d.position.y = d.userData.baseY + Math.sin(t * 2 + d.position.x) * 0.15;
+        d.rotation.y = t;
+      }
+      for (const c of clouds) { c.position.x += dt * 1.5; if (c.position.x > 220) c.position.x = -220; }
+
+      // 햇빛이 주인공 주변에 그림자를 드리우도록 따라가기
+      sun.position.set(P.x + 30, P.y + 50, P.z + 20);
+      sun.target.position.set(P.x, P.y, P.z);
+
+      updateCamera(dt);
+      updateHUD();
+      renderer.render(scene, camera);
+    });
+
+    // 창 크기가 바뀌면 카메라와 렌더러 맞추기
+    addEventListener('resize', () => {
+      fitCamera();
+      renderer.setSize(innerWidth, innerHeight);
+      placeStickHome();
+    });
+  </script>
+</body>
+</html>
