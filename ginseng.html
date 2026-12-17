@@ -1043,9 +1043,10 @@
 
     // ===== 단계별 진행 저장: 깬 단계의 점수를 이 브라우저에 저장 (다시 해도 더 좋은 점수가 남음) =====
     const SAVE_KEY = 'ginseng-progress';
-    const freshProgress = () => ({ scores: [], finalRetryUsed: false });
+    const freshProgress = () => ({ scores: [], retryUsed: [] });   // retryUsed[n]: 성공 뒤 다시 하기 기회(1번)를 썼는지
     let prog;
     try { prog = JSON.parse(localStorage.getItem(SAVE_KEY)) || freshProgress(); } catch (e) { prog = freshProgress(); }
+    if (!Array.isArray(prog.retryUsed)) prog.retryUsed = [];
     const saveProgress = () => localStorage.setItem(SAVE_KEY, JSON.stringify(prog));
     function sumBefore(n) { let t = 0; for (let i = 0; i < n; i++) t += prog.scores[i] || 0; return t; }
     const clearedUpTo = () => { let k = 0; while (prog.scores[k] !== undefined) k++; return k; };   // 차례로 깬 단계 수
@@ -1060,7 +1061,10 @@
       toast(['새벽 숲, 우리 터를 찾아 출발!', '2단계! 다람쥐를 조심하세요 🐿️', '3단계! 손전등 빛을 피하세요 🔦'][stage]);
     }
     function newGame() { prog = freshProgress(); saveProgress(); playStage(0); }
-    function retryFinal() { prog.finalRetryUsed = true; saveProgress(); playStage(LAST); }
+    function retryStage(n) { prog.retryUsed[n] = true; saveProgress(); playStage(n); }   // 성공한 단계 다시 하기 (기회 1번)
+    const retryBtn = n => [`${n + 1}단계 다시 하기 (기회 1번!)`, () => retryStage(n)];
+    const retryNote = n => prog.retryUsed[n] ? '이 단계 다시 하기 기회는 이미 썼어요.'
+      : '성공한 단계는 <b>딱 1번</b> 다시 할 수 있어요. 더 좋은 점수가 남아요!';
     function finishGame() {   // 끝내기: 최종 점수 확정
       state = 'win';
       score = sumBefore(STAGES.length);
@@ -1105,17 +1109,17 @@
           showOverlay(`${n + 1}단계 성공!`,
             `<p>${ARRIVED[n]}</p>${summary}
              <p style="font-size:20px">지금까지 점수 <b>${score}</b> <span class="note">(저장됐어요 💾)</span></p>
+             <p class="note">${retryNote(n)}</p>
              <div class="keys">${NEXT[n]}</div>`,
-            [[`${n + 2}단계로 넘어가기`, () => playStage(n + 1)], [`${n + 1}단계 다시 하기`, () => playStage(n)]]);
+            [[`${n + 2}단계로 넘어가기`, () => playStage(n + 1)], ...(prog.retryUsed[n] ? [] : [retryBtn(n)])]);
         } else {
           state = 'clear';
           sfx('win');
-          const canRetry = !prog.finalRetryUsed;
           showOverlay('최종 단계 성공!',
             `<p>${ARRIVED[n]}</p>${summary}
              <p style="font-size:20px">지금까지 점수 <b>${score}</b></p>
-             <p class="note">${canRetry ? '최종 단계는 <b>딱 1번</b> 다시 할 수 있어요. 더 좋은 점수가 남아요!' : '다시 하기 기회를 이미 썼어요.'}</p>`,
-            canRetry ? [['끝내기', finishGame], [`${n + 1}단계 다시 하기 (기회 1번!)`, retryFinal]] : [['끝내기', finishGame]]);
+             <p class="note">${retryNote(n)}</p>`,
+            [['끝내기', finishGame], ...(prog.retryUsed[n] ? [] : [retryBtn(n)])]);
         }
       } else {
         state = 'lose';
@@ -1124,10 +1128,9 @@
         const html = `<p>산양삼이 ${done ? '이번엔' : '아직'} ${n + 1}단계 터를 찾지 못했어요.</p>
            <p>남은 거리 <b>${Math.round(goalDistance())}m</b> · ${isNight() ? '반딧불이' : '이슬방울'} <b>${dewCount}개</b></p>
            ${done ? `<p>지난번 ${n + 1}단계 점수 <b>${prev}</b>점은 그대로 남아 있어요.</p>` : ''}`;
-        if (done && n === LAST) showOverlay('시간이 다 됐어요…', html, [['끝내기', finishGame]]);
-        else if (done) showOverlay('시간이 다 됐어요…', html,
-          [[`${n + 2}단계로 넘어가기`, () => playStage(n + 1)], [`${n + 1}단계 다시 도전`, () => playStage(n)]]);
-        else showOverlay('시간이 다 됐어요…', html, [[`${n + 1}단계 다시 도전`, () => playStage(n)]]);
+        // 지면 다음 단계로 못 가요: 이 단계를 성공해야 넘어가거나 다시 하기를 고를 수 있어요
+        showOverlay('시간이 다 됐어요…', html + '<p class="note">이 단계를 성공해야 다음 단계로 갈 수 있어요!</p>',
+          [[`${n + 1}단계 다시 도전`, () => playStage(n)]]);
       }
     }
 
@@ -1438,8 +1441,7 @@
     function titleButtons() {
       const k = clearedUpTo();
       if (k === 0) return [['시작하기', newGame]];
-      if (k > LAST) return prog.finalRetryUsed ? [['끝내기 (최종 점수 보기)', finishGame]]
-        : [['끝내기 (최종 점수 보기)', finishGame], [`${LAST + 1}단계 다시 하기 (기회 1번!)`, retryFinal]];
+      if (k > LAST) return [['끝내기 (최종 점수 보기)', finishGame], ...(prog.retryUsed[LAST] ? [] : [retryBtn(LAST)])];
       return [[`${k + 1}단계부터 이어하기`, () => playStage(k)], ['처음부터', newGame]];
     }
     function titleNote() {
