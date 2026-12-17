@@ -25,6 +25,13 @@
     #arrow { display: inline-block; color: #e0533a; font-size: 18px; }
     #score.pop { color: #1e88e5; }
     #time.low { color: #d32f2f; }
+    /* 오른쪽 위 효과음 켜기/끄기 버튼 */
+    #soundBtn {
+      position: fixed; top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right));
+      width: 42px; height: 42px; border-radius: 50%; border: none; font-size: 20px; cursor: pointer;
+      background: rgba(255, 255, 255, 0.88); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); z-index: 5;
+    }
+    .newbest { color: #e65100; font-weight: bold; font-size: 20px; }
 
     #toast {
       position: fixed; top: 28%; left: 50%; transform: translate(-50%, -50%);
@@ -117,7 +124,9 @@
     <div class="pill"><span id="arrow">▲</span> 우리 터까지 <b id="dist">0</b>m</div>
     <div class="pill">남은 시간 <b id="time">1:30</b></div>
     <div class="pill" id="boostPill" style="display:none">💧 <b>빨라짐!</b></div>
+    <div class="pill">🏆 최고 <b id="best">0</b></div>
   </div>
+  <button id="soundBtn" title="효과음 켜기/끄기">🔊</button>
   <div id="toast"></div>
   <div id="touchUI">
     <div id="stickZone"></div>
@@ -716,11 +725,72 @@
     }
 
     // Enter / 버튼: 지금 상태에 맞게 시작 · 다음 단계 · 다시 도전
+    // ===== 효과음: 소리 파일 없이 브라우저에서 직접 만들어요 (Web Audio) =====
+    let audioCtx = null;
+    let muted = localStorage.getItem('ginseng-muted') === '1';
+    const soundBtn = $('soundBtn');
+    const showSoundBtn = () => { soundBtn.textContent = muted ? '🔇' : '🔊'; };
+    showSoundBtn();
+    soundBtn.addEventListener('click', e => {
+      e.stopPropagation(); soundBtn.blur();
+      muted = !muted;
+      localStorage.setItem('ginseng-muted', muted ? '1' : '0');
+      showSoundBtn();
+      if (!muted) sfx('dew');
+    });
+    // 휴대폰은 화면을 누른 뒤에야 소리를 낼 수 있어서, 시작 버튼을 누를 때 소리 장치를 깨움
+    function unlockAudio() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
+    // 음 하나: 높이(Hz) · 시작 시각 · 길이 · 파형 · 크기 · (끝 높이: 미끄러지는 소리)
+    function tone(freq, at, dur, type = 'triangle', vol = 0.25, endFreq = freq) {
+      const t0 = audioCtx.currentTime + at;
+      const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t0);
+      if (endFreq !== freq) osc.frequency.exponentialRampToValueAtTime(endFreq, t0 + dur);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.exponentialRampToValueAtTime(vol, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(t0); osc.stop(t0 + dur + 0.05);
+    }
+    const SOUNDS = {
+      start:    () => [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.09, 0.18)),             // 도미솔도 ♪
+      dew:      () => { tone(1320, 0, 0.09, 'sine', 0.22); tone(1760, 0.07, 0.16, 'sine', 0.22); },  // 띠링 ✨
+      squirrel: () => { tone(1100, 0, 0.12, 'square', 0.12, 1600); tone(900, 0.1, 0.28, 'triangle', 0.25, 180); }, // 찍! 뾰옹
+      hunter:   () => { tone(330, 0, 0.2, 'square', 0.15); tone(247, 0.2, 0.2, 'square', 0.15);
+                        tone(120, 0, 0.35, 'sine', 0.35, 60); },                                         // 삐뽀 + 쿵
+      arrive:   () => { [784, 988, 1175].forEach((f, i) => tone(f, i * 0.12, 0.2));
+                        tone(1568, 0.36, 0.6, 'triangle', 0.28); },                                      // 빠바밤 빠~
+      win:      () => { [523, 659, 784, 659, 784].forEach((f, i) => tone(f, i * 0.12, 0.2));
+                        tone(1047, 0.6, 0.9, 'triangle', 0.3); tone(523, 0.6, 0.9, 'sine', 0.2); },     // 최종 성공 팡파르
+      lose:     () => [523, 466, 392, 330].forEach((f, i) => tone(f, i * 0.18, 0.3, 'triangle', 0.2)), // 시간 끝 ↘
+    };
+    function sfx(name) {
+      if (muted) return;
+      try { unlockAudio(); SOUNDS[name](); } catch (e) { /* 소리가 안 나는 브라우저면 그냥 넘어감 */ }
+    }
+
+    // ===== 최고 점수: 이 브라우저에 저장해 두고 다음에 와도 보여 줌 =====
+    let best = Number(localStorage.getItem('ginseng-best')) || 0;
+    $('best').textContent = best;
+    function checkBest() {          // 새 기록이면 저장하고 축하 문구를 돌려줌
+      if (score <= best) return `<p>🏆 최고 점수 <b>${best}</b></p>`;
+      best = score;
+      localStorage.setItem('ginseng-best', String(best));
+      $('best').textContent = best;
+      return `<p class="newbest">🏆 새 최고 기록!</p>`;
+    }
+
     function startGame() {
+      try { unlockAudio(); } catch (e) { /* 소리 장치가 없어도 게임은 계속 */ }
       if (state === 'clear') loadStage(stage + 1);
       else if (state === 'win') { score = 0; loadStage(0); }
       else if (state === 'lose') { score = stageStartScore; loadStage(stage); }
       state = 'play';
+      sfx('start');
       ui.overlay.classList.add('hidden');
       toast(stage === 0 ? '우리 터를 찾아 출발!' : '2단계! 다람쥐를 조심하세요 🐿️');
     }
@@ -734,6 +804,7 @@
         const summary = `<p>남은 시간 <b>${fmtTime(timeLeft)}</b> · 이슬방울 <b>${dewCount}개</b> · 시간 보너스 <b>+${bonus}</b></p>`;
         if (stage < STAGES.length - 1) {
           state = 'clear';
+          sfx('arrive');
           showOverlay(`${stage + 1}단계 성공!`,
             `<p>산삼 가족이 사는 첫 번째 터에 도착했어요!</p>${summary}
              <p style="font-size:20px">지금 점수 <b>${score}</b></p>
@@ -743,16 +814,18 @@
              부딪히면 시간 -${SQ_PENALTY}초</div>`, '2단계 시작 (Enter)');
         } else {
           state = 'win';
+          sfx('win');
           showOverlay('모든 터를 찾았어요!',
             `<p>산양삼이 심마니와 다람쥐를 모두 피해 가족 곁에 뿌리를 내렸어요.</p>${summary}
-             <p style="font-size:22px">최종 점수 <b>${score}</b></p>`, '처음부터 다시 하기 (Enter)');
+             <p style="font-size:22px">최종 점수 <b>${score}</b></p>${checkBest()}`, '처음부터 다시 하기 (Enter)');
         }
       } else {
         state = 'lose';
+        sfx('lose');
         showOverlay('시간이 다 됐어요…',
           `<p>산양삼이 아직 ${stage + 1}단계 터를 찾지 못했어요.</p>
            <p>남은 거리 <b>${Math.round(goalDistance())}m</b> · 이슬방울 <b>${dewCount}개</b></p>
-           <p style="font-size:22px">점수 <b>${score}</b></p>`, `${stage + 1}단계 다시 도전 (Enter)`);
+           <p style="font-size:22px">점수 <b>${score}</b></p>${checkBest()}`, `${stage + 1}단계 다시 도전 (Enter)`);
       }
     }
 
@@ -825,6 +898,7 @@
       h.state = 'stun'; h.timer = 2.5;
       invuln = 3;
       toast(`심마니에게 들켰어요! 시간 -${PENALTY}초`, '#ffd0d0');
+      sfx('hunter');
     }
 
     function updateHunters(dt) {
@@ -881,6 +955,7 @@
       s.state = 'rest'; s.timer = SQ_REST;
       invuln = 2;
       toast(`다람쥐가 잎을 갉아먹었어요! 시간 -${SQ_PENALTY}초`, '#ffd0d0');
+      sfx('squirrel');
     }
 
     function updateSquirrels(dt, t) {
@@ -1032,6 +1107,7 @@
         for (const d of drops) {   // 이슬방울 줍기: 점수 + 시간 + 잠깐 빨라짐
           if (d.visible && Math.hypot(d.position.x - P.x, d.position.z - P.z) < 1.3 && Math.abs(d.position.y - (P.y + 1)) < 1.5) {
             d.visible = false; score += DEW_SCORE; dewCount++;
+            sfx('dew');
             timeLeft += DEW_TIME;
             boost = BOOST_TIME;
             toast(`💧 시간 +${DEW_TIME}초 · 잠깐 빨라져요!`, '#c8f0ff');
