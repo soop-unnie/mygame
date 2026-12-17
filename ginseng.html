@@ -163,10 +163,11 @@
     // ===== 게임 설정 =====
     const TIME_LIMIT = 90;               // 단계마다 제한 시간 1분 30초
     const LIMIT = 135;                   // 산양삼이 다닐 수 있는 범위
-    // 단계별 출발 지점 · 목표 지점(우리 터) · 심마니 수 · 다람쥐 수
+    // 단계별 출발 지점 · 목표 지점(우리 터) · 심마니 수 · 다람쥐 수 · 불법 채취자 수 · 시간대
     const STAGES = [
-      { start: { x: -105, z: 105 }, goal: { x: 100, z: -95 },  hunters: 16, squirrels: 0,  seed: 11 },
-      { start: { x: 105, z: 105 },  goal: { x: -100, z: -100 }, hunters: 12, squirrels: 16, seed: 22 },
+      { start: { x: -105, z: 105 }, goal: { x: 100, z: -95 },  hunters: 16, squirrels: 0,  poachers: 0, seed: 11, sky: 'dawn' },
+      { start: { x: 105, z: 105 },  goal: { x: -100, z: -100 }, hunters: 12, squirrels: 16, poachers: 0, seed: 22, sky: 'day' },
+      { start: { x: 0, z: -112 },   goal: { x: 5, z: 102 },     hunters: 5,  squirrels: 6,  poachers: 10, seed: 33, sky: 'night' },
     ];
     const GOAL_RADIUS = 4;
     const PLAYER_SPEED = 8, TURN_SPEED = 2.6, JUMP_SPEED = 10, GRAVITY = 25;
@@ -180,6 +181,14 @@
     const SQUIRREL_MAX = 16;
     const SQ_HOP = 3.5, SQ_DASH = 12, SQ_SEE = 11, SQ_AIM = 0.5, SQ_DASH_TIME = 1.2, SQ_REST = 2.5;
     const SQ_PENALTY = 6;                // 다람쥐에게 부딪히면 줄어드는 시간(초)
+    // 불법 임산물 채취자 (3단계): 손전등 빛줄기에 닿으면 들킴
+    const POACHER_MAX = 10;
+    const POACHER_WALK = 2.6, POACHER_RUN = 5.8;
+    const FL_RANGE = 17, FL_HALF = 0.25, FL_SWEEP = 0.6, POACHER_NEAR = 2.5;
+    const POACHER_PENALTY = 15;          // 불법 채취자에게 잡히면 줄어드는 시간(초)
+    const NIGHT_SEE = 0.65;              // 밤에는 심마니가 잘 못 봐요 (보는 거리 × 0.65)
+    // 반딧불이 (3단계 밤에 이슬 대신): 점수 + 시간 + 잠깐 주변이 환해짐
+    const GLOW_TIME = 5;
 
     // 매번 같은 숲이 나오도록 정해진 씨앗값 난수
     function mulberry32(a) {
@@ -254,6 +263,32 @@
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.05;
     scene.add(sun, sun.target);
+
+    // ===== 시간대: 1단계 새벽 · 2단계 낮 · 3단계 초저녁 → 밤 =====
+    const SKY = {
+      dawn:  { sky: 0xf2cbb5, fog: [36, 165], hemi: [0xffe2cf, 0x55623b, 1.15], sun: [0xffb98c, 1.9] },
+      day:   { sky: 0xb8dcef, fog: [30, 170], hemi: [0xe6f6ff, 0x4f6b35, 1.3],  sun: [0xfff4e0, 2.4] },
+      dusk:  { sky: 0xe0967a, fog: [30, 140], hemi: [0xffc6a6, 0x46512f, 0.95], sun: [0xff9a5c, 1.4] },
+      night: { sky: 0x0e1733, fog: [14, 75],  hemi: [0x5568a6, 0x1d2a1a, 0.55], sun: [0xa3b6ff, 0.45] },
+    };
+    const _ca = new THREE.Color(), _cb = new THREE.Color();
+    const mixColor = (out, a, b, k) => out.copy(_ca.setHex(a)).lerp(_cb.setHex(b), k);
+    let nightK = 0;          // 3단계에서 해가 지는 정도 (0 초저녁 → 1 밤)
+    let extraSight = 0;      // 반딧불이를 먹으면 안개가 걷혀 멀리 보임
+    function applySky(name) {
+      const night = name === 'night';
+      const A = SKY[night ? 'dusk' : name], B = SKY[night ? 'night' : name], k = night ? nightK : 0;
+      mixColor(scene.background, A.sky, B.sky, k);
+      scene.fog.color.copy(scene.background);
+      scene.fog.near = THREE.MathUtils.lerp(A.fog[0], B.fog[0], k) + extraSight * 0.3;
+      scene.fog.far = THREE.MathUtils.lerp(A.fog[1], B.fog[1], k) + extraSight;
+      mixColor(hemiLight.color, A.hemi[0], B.hemi[0], k);
+      mixColor(hemiLight.groundColor, A.hemi[1], B.hemi[1], k);
+      hemiLight.intensity = THREE.MathUtils.lerp(A.hemi[2], B.hemi[2], k);
+      mixColor(sun.color, A.sun[0], B.sun[0], k);
+      sun.intensity = THREE.MathUtils.lerp(A.sun[1], B.sun[1], k);
+      document.body.style.background = '#' + scene.background.getHexString();
+    }
 
     // ===== 물체: 땅 =====
     const terrainGeo = new THREE.PlaneGeometry(420, 420, 200, 200);
@@ -420,6 +455,10 @@
     }
     const ginseng = makeGinseng();
     scene.add(ginseng.root);
+    // 밤에 산양삼 주변을 은은하게 밝혀 주는 빛 (반딧불이를 먹으면 환해짐)
+    const lantern = new THREE.PointLight(0xfff0b0, 0, 26, 1);
+    lantern.position.set(0, 2.8, -2.6);   // 카메라 쪽에서 비춰서 산양삼 얼굴이 보이게
+    ginseng.root.add(lantern);
 
     // ===== 물체: 심마니 =====
     function makeHunter() {
@@ -483,6 +522,52 @@
       scene.add(h.group);
       hunters.push(Object.assign(h, { active: false, hx: 0, hz: 0, x: 0, z: 0, yaw: 0, tx: 0, tz: 0, state: 'patrol', timer: 0, wait: 0, phase: 0, moving: 0 }));
     }
+
+    // ===== 물체: 불법 임산물 채취자 (3단계) =====
+    // 어두운 옷 · 검은 모자 · 마스크 · 커다란 자루, 손에 든 손전등이 앞을 좌우로 훑음
+    function makePoacher() {
+      const p = makeHunter();
+      const g = p.group;
+      const recolor = (from, to) => g.traverse(o => { if (o.isMesh && o.material.color && o.material.color.getHex() === from) o.material = o.material.clone(), o.material.color.setHex(to); });
+      recolor(0x6d7b52, 0x2c3140);    // 옷: 어두운 남색
+      recolor(0x4a4035, 0x1c1c22);    // 바지: 검정
+      recolor(0xd9c27a, 0x15151a);    // 삿갓 → 검은 모자
+      recolor(0x8a6a3a, 0x7d6a4e);    // 자루 색
+      const mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, flatShading: true });
+      // 삿갓 챙을 작게 줄여 야구모자처럼
+      g.children.filter(o => o.isMesh && o.geometry.type === 'CylinderGeometry' && o.position.y === 2.5).forEach(b => { b.scale.set(0.5, 1, 0.5); b.position.z = 0.12; });
+      // 마스크 (입과 코를 가림)
+      const mask = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.12), mat(0x3a3f4a));
+      mask.position.set(0, 2.17, 0.27);
+      // 커다란 자루 (캐 간 임산물이 불룩)
+      const sack = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 10), mat(0x9b8461));
+      sack.scale.set(1, 1.25, 0.8);
+      sack.position.set(0, 1.5, -0.65);
+      g.add(mask, sack);
+      p.arms[1].children.forEach(c => (c.visible = false));   // 지팡이 대신 손전등
+      // 손전등 + 빛줄기 (pivot 이 좌우로 훑음)
+      const pivot = new THREE.Group();
+      pivot.position.set(0.45, 1.75, 0.35);
+      const torch = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.45, 8).rotateX(Math.PI / 2), mat(0x222222));
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.09, 10), new THREE.MeshBasicMaterial({ color: 0xfff3b0 }));
+      lens.position.z = 0.23;
+      const len = FL_RANGE / 1.3, rad = Math.tan(FL_HALF) * len;
+      const beamGeo = new THREE.ConeGeometry(rad, len, 24, 1, true).translate(0, -len / 2, 0).rotateX(-Math.PI / 2);
+      const beamMesh = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({
+        color: 0xfff1a0, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      pivot.add(torch, lens, beamMesh);
+      pivot.rotation.x = 0.1;          // 살짝 아래를 비춤
+      g.add(pivot);
+      return Object.assign(p, { pivot, beamMesh });
+    }
+    const poachers = [];
+    for (let i = 0; i < POACHER_MAX; i++) {
+      const h = makePoacher();
+      h.group.visible = false;
+      scene.add(h.group);
+      poachers.push(Object.assign(h, { poacher: true, sweep: 0, active: false, hx: 0, hz: 0, x: 0, z: 0, yaw: 0, tx: 0, tz: 0, state: 'patrol', timer: 0, wait: 0, phase: 0, moving: 0 }));
+    }
+    const guards = [...hunters, ...poachers];   // 심마니 + 불법 채취자 (같은 방식으로 움직임)
 
     // ===== 물체: 다람쥐 (2단계부터 등장) =====
     function makeSquirrel() {
@@ -567,6 +652,21 @@
         }
         h.hx = clamp(x); h.hz = clamp(z);
       });
+      poachers.forEach((h, i) => {
+        h.active = i < S.poachers;
+        h.group.visible = h.active;
+        if (!h.active) return;
+        let x, z;
+        if (i < 2) {                          // 산삼터 근처를 노리는 채취자 둘
+          const a = i * Math.PI + 2.2;
+          x = S.goal.x + Math.cos(a) * 17; z = S.goal.z + Math.sin(a) * 17;
+        } else if (i < 8) {                   // 가는 길 곳곳을 손전등으로 훑는 채취자
+          [x, z] = alongPath(0.18 + (i - 2) / 6 * 0.7 + rng() * 0.05, 30);
+        } else {
+          [x, z] = randomSpot(115, 40, rng);
+        }
+        h.hx = clamp(x); h.hz = clamp(z);
+      });
       squirrels.forEach((s, i) => {
         s.active = i < S.squirrels;
         s.root.visible = s.active;
@@ -640,15 +740,24 @@
       }
     });
 
-    // ===== 물체: 이슬방울 (모으면 점수) =====
+    // ===== 물체: 이슬방울 (모으면 점수) · 밤에는 반딧불이 =====
+    const fireflyMat = new THREE.MeshBasicMaterial({ color: 0xe8ff6a, fog: false });
+    const fireflyHaloMat = new THREE.MeshBasicMaterial({ color: 0xd4ff4a, transparent: true, opacity: 0.22,
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
     const drops = [];
     {
       const geo = new THREE.SphereGeometry(0.3, 14, 10);
       const mat = new THREE.MeshStandardMaterial({ color: 0x9be7ff, emissive: 0x2a8fd6, emissiveIntensity: 0.7, transparent: true, opacity: 0.85, roughness: 0.1 });
+      const haloGeo = new THREE.SphereGeometry(1.1, 12, 8);
       for (let i = 0; i < 45; i++) {
         const [x, z] = randomSpot(120, 6);
         const m = new THREE.Mesh(geo, mat);
         m.castShadow = true;
+        // 밤(3단계)에는 반딧불이로 변신: 노랗게 반짝이는 몸 + 은은한 빛무리
+        const halo = new THREE.Mesh(haloGeo, fireflyHaloMat);
+        halo.visible = false;
+        m.add(halo);
+        Object.assign(m.userData, { dewMat: mat, halo, bx: x, bz: z });
         m.userData.baseY = heightAt(x, z) + 0.9;
         m.position.set(x, m.userData.baseY, z);
         scene.add(m); drops.push(m);
@@ -678,7 +787,8 @@
     let state = 'ready';          // ready → play → clear(다음 단계로) / win(모두 성공) / lose
     let stage = 0;                // 지금 단계 (0 = 1단계)
     let goal = STAGES[0].goal;    // 지금 단계의 산삼터
-    let timeLeft = TIME_LIMIT, score = 0, stageStartScore = 0, dewCount = 0, invuln = 0, boost = 0, cheerTime = 0;
+    let timeLeft = TIME_LIMIT, score = 0, stageStartScore = 0, dewCount = 0, invuln = 0, boost = 0, cheerTime = 0, glow = 0;
+    const isNight = () => STAGES[stage].sky === 'night';
     const keys = {};
     const key = (...codes) => codes.some(c => keys[c]);
 
@@ -718,11 +828,22 @@
       goalGroup.position.set(goal.x, CLEARINGS[n].h, goal.z);
       Object.assign(P, { x: S.start.x, z: S.start.z, y: heightAt(S.start.x, S.start.z), vy: 0, onGround: true,
                          yaw: Math.atan2(goal.x - S.start.x, goal.z - S.start.z) });
-      timeLeft = TIME_LIMIT; dewCount = 0; invuln = 0; boost = 0; cheerTime = 0;
+      timeLeft = TIME_LIMIT; dewCount = 0; invuln = 0; boost = 0; cheerTime = 0; glow = 0;
       stageStartScore = score;
+      nightK = 0; extraSight = 0;
+      applySky(S.sky);
+      const night = S.sky === 'night';
+      for (const c of clouds) c.visible = !night;   // 밤하늘엔 구름 대신 어둠
+      for (const d of drops) {                      // 밤에는 이슬방울 → 반딧불이
+        d.material = night ? fireflyMat : d.userData.dewMat;
+        d.scale.setScalar(night ? 0.45 : 1);
+        d.userData.halo.visible = night;
+        d.castShadow = !night;
+        d.position.x = d.userData.bx; d.position.z = d.userData.bz;
+      }
       placeStageCreatures(n);
-      for (const h of hunters) {
-        Object.assign(h, { x: h.hx, z: h.hz, state: 'patrol', wait: Math.random() * 2, yaw: Math.random() * 6 });
+      for (const h of guards) {
+        Object.assign(h, { x: h.hx, z: h.hz, state: 'patrol', wait: Math.random() * 2, yaw: Math.random() * 6, sweep: 0 });
         pickPatrolTarget(h);
       }
       for (const s of squirrels) {
@@ -772,6 +893,9 @@
       squirrel: () => { tone(1100, 0, 0.12, 'square', 0.12, 1600); tone(900, 0.1, 0.28, 'triangle', 0.25, 180); }, // 찍! 뾰옹
       hunter:   () => { tone(330, 0, 0.2, 'square', 0.15); tone(247, 0.2, 0.2, 'square', 0.15);
                         tone(120, 0, 0.35, 'sine', 0.35, 60); },                                         // 삐뽀 + 쿵
+      poacher:  () => { tone(1500, 0, 0.05, 'square', 0.12);                                          // 딸깍 (손전등)
+                        tone(700, 0.08, 0.5, 'sawtooth', 0.12, 350); tone(110, 0.05, 0.4, 'sine', 0.35, 55); }, // 우우웅 + 쿵
+      firefly:  () => { [1568, 2093, 2637].forEach((f, i) => tone(f, i * 0.05, 0.14, 'sine', 0.16)); }, // 반짝반짝 ✨
       arrive:   () => { [784, 988, 1175].forEach((f, i) => tone(f, i * 0.12, 0.2));
                         tone(1568, 0.36, 0.6, 'triangle', 0.28); },                                      // 빠바밤 빠~
       win:      () => { [523, 659, 784, 659, 784].forEach((f, i) => tone(f, i * 0.12, 0.2));
@@ -802,7 +926,7 @@
       state = 'play';
       sfx('start');
       ui.overlay.classList.add('hidden');
-      toast(stage === 0 ? '우리 터를 찾아 출발!' : '2단계! 다람쥐를 조심하세요 🐿️');
+      toast(['새벽 숲, 우리 터를 찾아 출발!', '2단계! 다람쥐를 조심하세요 🐿️', '3단계! 손전등 빛을 피하세요 🔦'][stage]);
     }
 
     function endGame(won) {
@@ -811,22 +935,31 @@
         const bonus = Math.ceil(timeLeft) * 5;
         score += bonus;
         cheerTime = 4;   // 산삼터의 산삼 가족이 폴짝폴짝 반겨줌
-        const summary = `<p>남은 시간 <b>${fmtTime(timeLeft)}</b> · 이슬방울 <b>${dewCount}개</b> · 시간 보너스 <b>+${bonus}</b></p>`;
+        const summary = `<p>남은 시간 <b>${fmtTime(timeLeft)}</b> · ${isNight() ? '반딧불이' : '이슬방울'} <b>${dewCount}개</b> · 시간 보너스 <b>+${bonus}</b></p>`;
+        const ARRIVED = ['산삼 가족이 사는 첫 번째 터에 도착했어요!', '더 깊은 숲 속 두 번째 터에 도착했어요!'];
+        const NEXT = [
+          `<b>2단계 · 한낮 · 심마니 + 다람쥐 피하기</b><br>
+           더 깊은 숲 속 두 번째 터를 찾아가요.<br>
+           다람쥐가 멈칫하고 노려보면 곧 곧장 달려들어요.<br>옆으로 비키거나 점프해서 뛰어넘으세요! (${JUMP_WORD})<br>
+           부딪히면 시간 -${SQ_PENALTY}초`,
+          `<b>3단계 · 초저녁 → 밤 · 불법 임산물 채취자 피하기</b><br>
+           해가 지면 허가 없이 숲의 임산물을 몰래 캐 가는 <b>불법 채취자</b>가 나타나요!<br>
+           🔦 <b>손전등 빛줄기에 닿으면 들켜요.</b> 빛이 훑는 방향을 보고 피해 가세요.<br>
+           잡히면 시간 -${POACHER_PENALTY}초 · 어두워서 심마니는 잘 못 봐요.<br>
+           ✨ <b>반딧불이</b>를 모으면 +${DEW_SCORE}점, 시간 +${DEW_TIME}초, 잠깐 주변이 환해져요!`,
+        ];
         if (stage < STAGES.length - 1) {
           state = 'clear';
           sfx('arrive');
           showOverlay(`${stage + 1}단계 성공!`,
-            `<p>산삼 가족이 사는 첫 번째 터에 도착했어요!</p>${summary}
+            `<p>${ARRIVED[stage]}</p>${summary}
              <p style="font-size:20px">지금 점수 <b>${score}</b></p>
-             <div class="keys"><b>2단계 · 심마니 + 다람쥐 피하기</b><br>
-             더 깊은 숲 속 두 번째 터를 찾아가요.<br>
-             다람쥐가 멈칫하고 노려보면 곧 곧장 달려들어요.<br>옆으로 비키거나 점프해서 뛰어넘으세요! (${JUMP_WORD})<br>
-             부딪히면 시간 -${SQ_PENALTY}초</div>`, '2단계 시작 (Enter)');
+             <div class="keys">${NEXT[stage]}</div>`, `${stage + 2}단계 시작 (Enter)`);
         } else {
           state = 'win';
           sfx('win');
           showOverlay('모든 터를 찾았어요!',
-            `<p>산양삼이 심마니와 다람쥐를 모두 피해 가족 곁에 뿌리를 내렸어요.</p>${summary}
+            `<p>산양삼이 심마니와 다람쥐, 불법 채취자까지 모두 피해<br>가족 곁에 뿌리를 내렸어요. 🌙</p>${summary}
              <p style="font-size:22px">최종 점수 <b>${score}</b></p>${checkBest()}`, '처음부터 다시 하기 (Enter)');
         }
       } else {
@@ -834,7 +967,7 @@
         sfx('lose');
         showOverlay('시간이 다 됐어요…',
           `<p>산양삼이 아직 ${stage + 1}단계 터를 찾지 못했어요.</p>
-           <p>남은 거리 <b>${Math.round(goalDistance())}m</b> · 이슬방울 <b>${dewCount}개</b></p>
+           <p>남은 거리 <b>${Math.round(goalDistance())}m</b> · ${isNight() ? '반딧불이' : '이슬방울'} <b>${dewCount}개</b></p>
            <p style="font-size:22px">점수 <b>${score}</b></p>${checkBest()}`, `${stage + 1}단계 다시 도전 (Enter)`);
       }
     }
@@ -900,45 +1033,62 @@
     }
 
     function caught(h) {
-      timeLeft = Math.max(0, timeLeft - PENALTY);
+      const pen = h.poacher ? POACHER_PENALTY : PENALTY;
+      timeLeft = Math.max(0, timeLeft - pen);
       const dx = P.x - h.x, dz = P.z - h.z, d = Math.hypot(dx, dz) || 1;
       P.x += dx / d * 10; P.z += dz / d * 10;   // 깜짝 놀라 멀리 튀어 도망
       P.vy = 8; P.onGround = false;
       pushOut(P, 0.5);
       h.state = 'stun'; h.timer = 2.5;
       invuln = 3;
-      toast(`심마니에게 들켰어요! 시간 -${PENALTY}초`, '#ffd0d0');
-      sfx('hunter');
+      toast(h.poacher ? `불법 채취자에게 잡혔어요! 시간 -${pen}초` : `심마니에게 들켰어요! 시간 -${pen}초`, '#ffd0d0');
+      sfx(h.poacher ? 'poacher' : 'hunter');
     }
 
-    function updateHunters(dt) {
+    // 심마니: 앞쪽 넓게 봄 · 불법 채취자: 손전등 빛줄기 안만 봄 (멀리, 좁게)
+    function spots(h, dx, dz, d) {
+      if (h.poacher) {
+        const by = h.yaw + h.sweep;
+        const dot = (dx * Math.sin(by) + dz * Math.cos(by)) / (d || 1);
+        return d < POACHER_NEAR || (d < FL_RANGE && dot > Math.cos(FL_HALF));
+      }
+      const k = isNight() ? NIGHT_SEE : 1;
+      const dot = (dx * Math.sin(h.yaw) + dz * Math.cos(h.yaw)) / (d || 1);
+      return d < NEAR_RANGE * k || (d < SEE_RANGE * k && dot > 0.45);
+    }
+
+    function updateHunters(dt, t) {
       const canSee = state === 'play' && invuln <= 0;
-      for (const h of hunters) {
+      for (const h of guards) {
         if (!h.active) continue;
         h.moving = 0;
         const dx = P.x - h.x, dz = P.z - h.z, d = Math.hypot(dx, dz);
         if (h.state === 'stun') {                   // 놓쳐서 어리둥절
           h.yaw += dt * 5;
           if ((h.timer -= dt) <= 0) { h.state = 'patrol'; pickPatrolTarget(h); }
-        } else if (h.state === 'patrol') {          // 천천히 산을 뒤지는 중
-          if (canSee) {
-            const dot = (dx * Math.sin(h.yaw) + dz * Math.cos(h.yaw)) / (d || 1);
-            if (d < NEAR_RANGE || (d < SEE_RANGE && dot > 0.45)) {
-              h.state = 'alert'; h.timer = 0.6;
-              if (state === 'play') toast('심마니가 산양삼을 발견했어요!', '#ffe08a');
-            }
+        } else if (h.state === 'patrol') {          // 천천히 산을 뒤지는 중 (채취자는 손전등을 좌우로 훑음)
+          if (h.poacher) h.sweep = Math.sin(t * 1.1 + h.hx * 0.37) * FL_SWEEP;
+          if (canSee && spots(h, dx, dz, d)) {
+            h.state = 'alert'; h.timer = h.poacher ? 0.45 : 0.6;
+            if (state === 'play') toast(h.poacher ? '🔦 불법 채취자의 손전등에 비췄어요!' : '심마니가 산양삼을 발견했어요!', '#ffe08a');
           }
           if (h.state === 'patrol') {
             if (h.wait > 0) h.wait -= dt;
-            else if (stepToward(h, h.tx, h.tz, HUNTER_WALK, dt) < 0.5) { h.wait = 1 + Math.random() * 2; pickPatrolTarget(h); }
+            else if (stepToward(h, h.tx, h.tz, h.poacher ? POACHER_WALK : HUNTER_WALK, dt) < 0.5) { h.wait = 1 + Math.random() * 2; pickPatrolTarget(h); }
           }
         } else if (h.state === 'alert') {           // "어? 저기 산삼이다!"
           h.yaw = lerpAngle(h.yaw, Math.atan2(dx, dz), 1 - Math.exp(-10 * dt));
+          h.sweep *= 1 - Math.min(1, dt * 8);
           if ((h.timer -= dt) <= 0) h.state = 'chase';
           if (!canSee) h.state = 'patrol';
         } else if (h.state === 'chase') {           // 뒤쫓는 중
+          h.sweep *= 1 - Math.min(1, dt * 8);
           if (!canSee || d > GIVE_UP_RANGE) { h.state = 'patrol'; pickPatrolTarget(h); }
-          else stepToward(h, P.x, P.z, HUNTER_RUN, dt);
+          else stepToward(h, P.x, P.z, h.poacher ? POACHER_RUN : HUNTER_RUN, dt);
+        }
+        if (h.poacher) {
+          h.pivot.rotation.y = h.sweep;
+          h.beamMesh.material.opacity = h.state === 'chase' || h.state === 'alert' ? 0.3 : 0.16;
         }
         pushOut(h, 0.6);
         if ((h.state === 'chase' || h.state === 'alert') && canSee && d < 1.6 && P.y - heightAt(P.x, P.z) < 1.2) caught(h);
@@ -1024,7 +1174,9 @@
       ui.time.textContent = fmtTime(timeLeft);
       ui.time.classList.toggle('low', timeLeft <= 20);
       ui.dist.textContent = Math.round(goalDistance());
-      ui.boost.style.display = boost > 0 && state === 'play' ? '' : 'none';
+      const fx = glow > 0 ? '✨ <b>환해짐!</b>' : boost > 0 ? '💧 <b>빨라짐!</b>' : '';
+      if (ui.boost.innerHTML !== fx && fx) ui.boost.innerHTML = fx;
+      ui.boost.style.display = fx && state === 'play' ? '' : 'none';
       let rel = Math.atan2(goal.x - P.x, goal.z - P.z) - P.yaw;
       rel = Math.atan2(Math.sin(rel), Math.cos(rel));
       ui.arrow.style.transform = `rotate(${-rel}rad)`;
@@ -1094,7 +1246,8 @@
     showOverlay('산양삼의 터 찾기',
       `<p>깊고 넓은 산속,<br>작은 산양삼이 산삼 가족이 사는 터를 찾아 길을 나섰어요.</p>
        <p>단계마다 <b>1분 30초 안에</b> 빛기둥이 솟은 <b>산삼터</b>에 도착하세요!<br>
-       1단계: 심마니 피하기 · 2단계: 심마니 + 다람쥐 피하기</p>
+       🌅 1단계 새벽: 심마니 · ☀️ 2단계 낮: + 다람쥐<br>
+       🌙 3단계 밤: 불법 임산물 채취자의 손전등을 피해라!</p>
        ${IS_TOUCH
          ? `<div class="keys">왼쪽 화면을 손가락으로 밀기: 위 앞으로 · 아래 뒤로 · 좌우 방향 돌리기<br>
             오른쪽 아래 <b>점프</b> 버튼 · 가로로 돌리면 더 넓게 보여요</div>`
@@ -1114,13 +1267,21 @@
         timeLeft -= dt;
         invuln = Math.max(0, invuln - dt);
         boost = Math.max(0, boost - dt);
+        glow = Math.max(0, glow - dt);
+        if (isNight()) nightK = THREE.MathUtils.smoothstep(TIME_LIMIT - timeLeft, 0, 40);   // 40초에 걸쳐 해가 짐
         for (const d of drops) {   // 이슬방울 줍기: 점수 + 시간 + 잠깐 빨라짐
           if (d.visible && Math.hypot(d.position.x - P.x, d.position.z - P.z) < 1.3 && Math.abs(d.position.y - (P.y + 1)) < 1.5) {
             d.visible = false; score += DEW_SCORE; dewCount++;
-            sfx('dew');
             timeLeft += DEW_TIME;
-            boost = BOOST_TIME;
-            toast(`💧 시간 +${DEW_TIME}초 · 잠깐 빨라져요!`, '#c8f0ff');
+            if (isNight()) {         // 반딧불이: 잠깐 주변이 환해짐
+              sfx('firefly');
+              glow = GLOW_TIME;
+              toast(`✨ 반딧불이! 시간 +${DEW_TIME}초 · 주변이 환해져요`, '#eaff9a');
+            } else {                 // 이슬방울: 잠깐 빨라짐
+              sfx('dew');
+              boost = BOOST_TIME;
+              toast(`💧 시간 +${DEW_TIME}초 · 잠깐 빨라져요!`, '#c8f0ff');
+            }
             ui.score.classList.add('pop');
             setTimeout(() => ui.score.classList.remove('pop'), 300);
           }
@@ -1128,8 +1289,16 @@
         if (goalDistance() < GOAL_RADIUS) endGame(true);
         else if (timeLeft <= 0) { timeLeft = 0; endGame(false); }
       }
-      updateHunters(dt);
+      updateHunters(dt, t);
       updateSquirrels(dt, t);
+
+      // 밤: 하늘이 점점 어두워지고, 산양삼 주변만 은은하게 · 반딧불이를 먹으면 환하게
+      if (isNight()) {
+        const g = glow > 0 ? Math.min(1, glow, (GLOW_TIME - glow) * 4) : 0;   // 부드럽게 켜지고 꺼짐
+        extraSight = g * 45;
+        applySky('night');
+        lantern.intensity = 2 + nightK * 3 + g * 9;
+      } else lantern.intensity = 0;
 
       // 산삼터에 심긴 산삼 가족: 잎이 살랑살랑, 도착하면 폴짝폴짝 반겨줌
       cheerTime = Math.max(0, cheerTime - dt);
@@ -1167,10 +1336,17 @@
         const a = t * 0.8 + i * Math.PI * 2 / sparkles.length;
         s.position.set(Math.cos(a) * 3, 1 + ((t * 0.6 + i * 0.37) % 4), Math.sin(a) * 3);
       });
-      for (const d of drops) {
-        d.position.y = d.userData.baseY + Math.sin(t * 2 + d.position.x) * 0.15;
-        d.rotation.y = t;
-      }
+      const night = isNight();
+      drops.forEach((d, i) => {
+        if (night) {   // 반딧불이: 이리저리 날아다니며 깜빡깜빡
+          const u = d.userData;
+          d.position.set(u.bx + Math.sin(t * 0.9 + i) * 0.6, u.baseY + 0.4 + Math.sin(t * 1.7 + i * 2) * 0.35, u.bz + Math.cos(t * 1.1 + i) * 0.6);
+          u.halo.scale.setScalar(0.8 + Math.sin(t * 5 + i) * 0.35);
+        } else {
+          d.position.y = d.userData.baseY + Math.sin(t * 2 + d.position.x) * 0.15;
+          d.rotation.y = t;
+        }
+      });
       for (const c of clouds) { c.position.x += dt * 1.5; if (c.position.x > 220) c.position.x = -220; }
 
       // 햇빛이 주인공 주변에 그림자를 드리우도록 따라가기
