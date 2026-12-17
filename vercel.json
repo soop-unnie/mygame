@@ -1,5 +1,5 @@
 {
-  "rewrites": [
-    { "source": "/", "destination": "/ginseng.html" }
+  "redirects": [
+    { "source": "/", "destination": "/ginseng.html", "permanent": false }
   ]
 }
