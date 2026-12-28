@@ -111,6 +111,15 @@
       color: #fff; font-size: 20px; font-weight: bold;
       box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); display: flex; align-items: center; justify-content: center;
     }
+    /* 도토리 던지기 (4단계): 점프 버튼 위 · PC 에서는 오른쪽 아래, F 키로도 던짐 */
+    #acornBtn {
+      position: fixed; right: calc(36px + env(safe-area-inset-right)); bottom: calc(146px + env(safe-area-inset-bottom));
+      width: 80px; height: 80px; border-radius: 50%; padding: 0; cursor: pointer; font-family: inherit; font-size: 18px; font-weight: bold;
+      background: rgba(141, 94, 52, 0.92); border: 3px solid rgba(255, 255, 255, 0.8); color: #fff; line-height: 1.25;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); touch-action: none; display: none;
+    }
+    #acornBtn:disabled { opacity: 0.45; }
+    body:not(.touch) #acornBtn { bottom: 28px; }
     #jumpBtn.on { background: rgba(56, 142, 60, 0.95); transform: scale(0.92); }
 
     /* 좁은 화면(휴대폰)에서는 위쪽 정보 막대와 안내 카드를 작게 */
@@ -131,6 +140,7 @@
       .card button { margin-top: 10px; font-size: 16px; padding: 8px 22px; }
       #jumpBtn { width: 82px; height: 82px; font-size: 18px;
                  right: calc(20px + env(safe-area-inset-right)); bottom: calc(26px + env(safe-area-inset-bottom)); }
+      #acornBtn { width: 68px; height: 68px; font-size: 16px; right: calc(27px + env(safe-area-inset-right)); bottom: calc(118px + env(safe-area-inset-bottom)); }
     }
   </style>
   <!-- three.js 를 jsDelivr 에서 버전 고정(0.170.0)으로 불러오는 import map -->
@@ -159,6 +169,7 @@
     <div id="stickBase"><div id="stickKnob"></div></div>
     <div id="jumpBtn">점프</div>
   </div>
+  <button id="acornBtn" aria-label="도토리 던지기"></button>
   <div id="help">↑/W 앞으로 · ↓/S 뒤로 · ←→/A D 방향 돌리기 · 스페이스 점프</div>
   <div id="overlay">
     <div class="card">
@@ -185,6 +196,7 @@
       { start: { x: -105, z: 105 }, goal: { x: 100, z: -95 },  hunters: 16, squirrels: 0,  poachers: 0, berries: 0, seed: 11, sky: 'dawn' },
       { start: { x: 105, z: 105 },  goal: { x: -100, z: -100 }, hunters: 12, squirrels: 16, poachers: 0, berries: 2, seed: 22, sky: 'day' },
       { start: { x: 0, z: -112 },   goal: { x: 5, z: 102 },     hunters: 5,  squirrels: 6,  poachers: 10, berries: 3, seed: 33, sky: 'night' },
+      { start: { x: 106, z: -20 },  goal: { x: -104, z: 28 },   hunters: 0,  squirrels: 0,  poachers: 8, berries: 3, boars: 5, seed: 44, sky: 'midnight' },
     ];
     const GOAL_RADIUS = 4;
     const PLAYER_SPEED = 8, TURN_SPEED = 2.6, JUMP_SPEED = 10, GRAVITY = 25;
@@ -206,10 +218,15 @@
     const NIGHT_SEE = 0.65;              // 밤에는 심마니가 잘 못 봐요 (보는 거리 × 0.65)
     // 반딧불이 (3단계 밤에 이슬 대신): 점수 + 시간 + 잠깐 주변이 환해짐
     const GLOW_TIME = 5;
+    // 멧돼지 (4단계): 빠르게 곧장 달려들지만 방향을 잘 못 틀어서, 옆으로 비키면 나무에 쿵!
+    const BOAR_MAX = 5, BOAR_WALK = 1.8, BOAR_CHARGE = 13, BOAR_TURN = 0.45, BOAR_SEE = 17, BOAR_AIM = 0.8, BOAR_TIME = 1.9;
+    const BOAR_PENALTY = 10;             // 멧돼지에게 받히면 줄어드는 시간(초)
+    const ACORNS = 3, ACORN_FAR = 11, ACORN_SMELL = 32;   // 도토리 수 · 날아가는 거리 · 멧돼지가 냄새 맡는 거리
+    const LEAF_MAX = 9, LEAF_R = 1.9;    // 낙엽 더미 (4단계): 안에서 가만히 있으면 손전등에 안 들킴
 
     // 산삼 씨앗: 모두 모아야 산삼터가 열림. 곧장 달리는 길에서 벗어난 곳에, 할 때마다 다른 자리에 놓임
-    const BERRY_OFF = [[0, 0], [38, 60], [26, 42]];       // 단계별로 길에서 벗어난 거리 (최소, 최대)
-    const BERRY_TRIP = [[0, 0], [360, 410], [275, 315]];  // 단계별로 씨앗을 다 들르는 길이 (운에 따라 너무 쉽거나 어렵지 않게)
+    const BERRY_OFF = [[0, 0], [38, 60], [26, 42], [28, 46]];       // 단계별로 길에서 벗어난 거리 (최소, 최대)
+    const BERRY_TRIP = [[0, 0], [360, 410], [275, 315], [275, 315]];  // 단계별로 씨앗을 다 들르는 길이 (운에 따라 너무 쉽거나 어렵지 않게)
 
     // 매번 같은 숲이 나오도록 정해진 씨앗값 난수
     function mulberry32(a) {
@@ -272,7 +289,7 @@
       return h;
     }
     // 출발·목표 지점 모두 (나무·이슬이 겹치지 않게 피할 곳)
-    const KEY_SPOTS = STAGES.flatMap(s => [{ ...s.start, goal: false }, { ...s.goal, goal: true }]);
+    const KEY_SPOTS = STAGES.slice(0, 3).flatMap(s => [{ ...s.start, goal: false }, { ...s.goal, goal: true }]);
 
     // ===== 장면 =====
     const scene = new THREE.Scene();
@@ -312,12 +329,13 @@
     sun.shadow.normalBias = 0.05;
     scene.add(sun, sun.target);
 
-    // ===== 시간대: 1단계 새벽 · 2단계 낮 · 3단계 초저녁 → 밤 =====
+    // ===== 시간대: 1단계 새벽 · 2단계 낮 · 3단계 초저녁 → 밤 · 4단계 한밤중 =====
     const SKY = {
       dawn:  { sky: 0xf2cbb5, fog: [36, 165], hemi: [0xffe2cf, 0x55623b, 1.15], sun: [0xffb98c, 1.9] },
       day:   { sky: 0xb8dcef, fog: [30, 170], hemi: [0xe6f6ff, 0x4f6b35, 1.3],  sun: [0xfff4e0, 2.4] },
       dusk:  { sky: 0xe0967a, fog: [30, 140], hemi: [0xffc6a6, 0x46512f, 0.95], sun: [0xff9a5c, 1.4] },
       night: { sky: 0x0e1733, fog: [14, 75],  hemi: [0x5568a6, 0x1d2a1a, 0.55], sun: [0xa3b6ff, 0.45] },
+      midnight: { sky: 0x050a1c, fog: [10, 62], hemi: [0x46568c, 0x141d14, 0.42], sun: [0x8fa4e8, 0.22] },   // 달 없는 한밤중
     };
     const _ca = new THREE.Color(), _cb = new THREE.Color();
     const mixColor = (out, a, b, k) => out.copy(_ca.setHex(a)).lerp(_cb.setHex(b), k);
@@ -451,6 +469,14 @@
       r.ob = { x, z, r: 0.9 * r.s, top: 0 };   // top: 바위 꼭대기 높이 (점프로 넘을 수 있음)
       rockList.push(r); obstacles.push(r.ob);
     }
+    for (const o of [...treeList, ...rockList]) {       // 4단계 출발 지점 · 산삼터 자리에 있던 나무와 바위는 옆으로 옮김
+      for (const [p, r] of [[STAGES[3].start, 8], [STAGES[3].goal, 14]]) {
+        const d = Math.hypot(o.x - p.x, o.z - p.z) || 1;
+        if (d < r) { o.x = p.x + (o.x - p.x) / d * r; o.z = p.z + (o.z - p.z) / d * r; }
+      }
+    }
+    treeList.forEach((t, i) => { obstacles[i].x = t.x; obstacles[i].z = t.z; });
+    rockList.forEach(r => { r.ob.x = r.x; r.ob.z = r.z; });
     function placeTreesAndRocks() {   // 땅 높이에 맞춰 나무 · 바위를 앉힘
       treeList.forEach((t, i) => {
         dummy.position.set(t.x, heightAt(t.x, t.z) - 0.1, t.z);
@@ -852,8 +878,9 @@
     const PLANTED_PER_CLEARING = 6, PLANT_SCALE = 0.62;
     const planted = CLEARINGS.map(() => []);   // 산삼터별 심긴 산삼 목록
     CLEARINGS.forEach((c, ci) => {
+      const rnd = ci < 3 ? rand : mulberry32(44);
       for (let i = 0; i < 24; i++) {
-        const a = rand() * Math.PI * 2, r = 5 + rand() * 6;
+        const a = rnd() * Math.PI * 2, r = 5 + rnd() * 6;
         const fx = c.x + Math.cos(a) * r, fz = c.z + Math.sin(a) * r;
         const fy = heightAt(fx, fz);
         const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 4), new THREE.MeshStandardMaterial({ color: 0x3f8f3a }));
@@ -971,6 +998,131 @@
     moon.visible = false;
     scene.add(moon);
 
+    // ===== 물체: 별 · 북두칠성 · 북극성 (4단계): 북극성 쪽에 산삼터가 있음 =====
+    // 실제 북극성은 우리나라에서 약 37° 높이에 있지만, 화면에 보이도록 낮게 그렸어요
+    const starSky = new THREE.Group();
+    starSky.visible = false;
+    scene.add(starSky);
+    const starAt = (az, el, r = 95) => new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(r);
+    const starTex = (() => {
+      const c = document.createElement('canvas'); c.width = c.height = 128;
+      const g = c.getContext('2d');
+      const glow = (w, h, a) => {
+        g.save(); g.translate(64, 64); g.scale(w, h);
+        const k = g.createRadialGradient(0, 0, 0, 0, 0, 62);
+        k.addColorStop(0, `rgba(255,255,255,${a})`); k.addColorStop(0.25, `rgba(214,230,255,${a * 0.45})`); k.addColorStop(1, 'rgba(180,210,255,0)');
+        g.fillStyle = k; g.fillRect(-64, -64, 128, 128); g.restore();
+      };
+      glow(1, 0.05, 1); glow(0.05, 1, 1); glow(0.32, 0.32, 1);
+      return new THREE.CanvasTexture(c);
+    })();
+    const makeStar = (pos, size) => {
+      const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
+      m.position.copy(pos); m.scale.setScalar(size); starSky.add(m); return m;
+    };
+    const NORTH = Math.atan2(STAGES[3].goal.x - STAGES[3].start.x, STAGES[3].goal.z - STAGES[3].start.z), POLE_EL = 0.24;
+    {
+      const rng = mulberry32(37), pos = [];
+      for (let i = 0; i < 900; i++) pos.push(...starAt(rng() * Math.PI * 2, 0.03 + rng() * 0.9, 96).toArray());
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      starSky.add(new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xcfdcff, size: 1.8, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.8, depthWrite: false })));
+    }
+    const polaris = makeStar(starAt(NORTH, POLE_EL), 13);
+    // 북두칠성: 국자 끝 두 별을 이어 다섯 배쯤 가면 북극성 [옆, 위]
+    for (const [a, e] of [[0.36, -0.02], [0.42, -0.055], [0.485, -0.02], [0.445, 0.03], [0.5, 0.065], [0.545, 0.085], [0.61, 0.08]])
+      makeStar(starAt(NORTH + a, POLE_EL + e), 4.2);
+
+    // ===== 물체: 멧돼지 (4단계) =====
+    function makeBoar() {
+      const root = new THREE.Group(), inner = new THREE.Group();
+      root.add(inner);
+      const mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95, flatShading: true });
+      const fur = mat(0x7a5c44), dark = mat(0x40312a), nose = mat(0xb08474), tusk = mat(0xf4ead0);
+      const add = (geo, m, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); inner.add(o); return o; };
+      add(new THREE.SphereGeometry(0.75, 12, 9), fur, 0, 1.0, -0.1).scale.set(0.85, 0.9, 1.45);
+      add(new THREE.SphereGeometry(0.52, 12, 9), fur, 0, 1.05, 0.95).scale.set(0.9, 0.95, 1.1);
+      add(new THREE.CylinderGeometry(0.2, 0.33, 0.62, 10).rotateX(Math.PI / 2), fur, 0, 0.92, 1.5);
+      add(new THREE.CylinderGeometry(0.21, 0.21, 0.08, 12).rotateX(Math.PI / 2), nose, 0, 0.92, 1.83);
+      for (let i = 0; i < 7; i++) add(new THREE.ConeGeometry(0.1, 0.42, 5), dark, 0, 1.72 - Math.abs(i - 2) * 0.06, 0.75 - i * 0.26).rotation.x = -0.5;   // 등줄기 갈기
+      for (const k of [-1, 1]) {
+        add(new THREE.ConeGeometry(0.15, 0.36, 5), dark, 0.27 * k, 1.58, 0.85).rotation.z = -0.35 * k;
+        add(new THREE.ConeGeometry(0.055, 0.32, 6), tusk, 0.22 * k, 0.98, 1.66).rotation.z = -0.3 * k;
+        const eye = add(new THREE.SphereGeometry(0.06, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd36b, fog: false }), 0.27 * k, 1.2, 1.32);   // 밤에 반짝이는 눈
+        eye.castShadow = false;
+      }
+      const legs = [[-1, 0.6], [1, 0.6], [-1, -0.8], [1, -0.8]].map(([k, z]) => {
+        const g = new THREE.Group(); g.position.set(0.36 * k, 0.65, z);
+        const l = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.09, 0.65, 6), dark); l.position.y = -0.32; g.add(l); inner.add(g); return g;
+      });
+      const alert = new THREE.Group(), red = new THREE.MeshBasicMaterial({ color: 0xff5247, fog: false });
+      const bar = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.62, 10).rotateX(Math.PI), red), dot = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), red);
+      bar.position.y = 2.75; dot.position.y = 2.25; alert.add(bar, dot); alert.visible = false; root.add(alert);
+      inner.traverse(o => { if (o.isMesh) o.castShadow = true; });
+      return { root, inner, legs, alert };
+    }
+    const boars = Array.from({ length: BOAR_MAX }, () => {
+      const b = makeBoar(); b.root.visible = false; scene.add(b.root);
+      return Object.assign(b, { active: false, hx: 0, hz: 0, x: 0, z: 0, yaw: 0, tx: 0, tz: 0, state: 'roam', timer: 0, wait: 0, phase: 0, moving: 0 });
+    });
+
+    // ===== 물체: 낙엽 더미 (4단계) · 도토리 =====
+    const piles = [];
+    {
+      const cols = [0xd9822b, 0xc4562a, 0xe0a83a, 0x9c5a2c].map(c => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.16, roughness: 1, side: THREE.DoubleSide }));
+      const leaf = new THREE.CircleGeometry(0.3, 5), rng = mulberry32(9);
+      for (let i = 0; i < LEAF_MAX; i++) {
+        const g = new THREE.Group();
+        const heap = new THREE.Mesh(new THREE.SphereGeometry(LEAF_R, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), cols[3]);
+        heap.scale.y = 0.42; g.add(heap);
+        for (let k = 0; k < 46; k++) {
+          const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * LEAF_R * 1.12, m = new THREE.Mesh(leaf, cols[k % 3]);
+          m.position.set(Math.cos(a) * r, 0.06 + 0.42 * Math.sqrt(Math.max(0, LEAF_R * LEAF_R - r * r)), Math.sin(a) * r);
+          m.rotation.set(-1.57 + (rng() - 0.5) * 1.3, (rng() - 0.5) * 1.3, rng() * 6); g.add(m);
+        }
+        g.visible = false; scene.add(g); piles.push({ g, x: 0, z: 0, active: false });
+      }
+    }
+    const acorn = { g: new THREE.Group(), state: 'none', t: 0, x: 0, z: 0, x0: 0, y0: 0, z0: 0 };   // none → fly → lie
+    {
+      const nut = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), new THREE.MeshStandardMaterial({ color: 0xc58a3d, emissive: 0x8a5a1c, emissiveIntensity: 0.5, roughness: 0.5 }));
+      nut.scale.y = 1.25;
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x6b4524, roughness: 1 }));
+      cap.position.y = 0.06;
+      acorn.g.add(nut, cap); acorn.g.visible = false; scene.add(acorn.g);
+    }
+    const openSpot = (x, z, gap) => Math.abs(x) < 118 && Math.abs(z) < 118 && !inWater(x, z) && obstacles.every(o => Math.hypot(x - o.x, z - o.z) > o.r + gap);
+    // 멧돼지와 낙엽 더미는 씨앗 근처와 가는 길에 놓음 (씨앗 자리가 정해진 뒤)
+    function placeNightThings(n) {
+      const S = STAGES[n], on = !!S.boars, dx = S.goal.x - S.start.x, dz = S.goal.z - S.start.z, len = Math.hypot(dx, dz);
+      const near = (cx, cz, r0, r1, gap) => {
+        for (let k = 0; k < 80; k++) {
+          const a = Math.random() * Math.PI * 2, r = r0 + Math.random() * (r1 - r0), x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+          if (openSpot(x, z, gap)) return [x, z];
+        }
+        return [cx, cz];
+      };
+      const path = (t, side) => [S.start.x + dx * t - dz / len * side, S.start.z + dz * t + dx / len * side];
+      boars.forEach((b, i) => {
+        b.active = b.root.visible = i < (S.boars || 0);
+        if (!b.active) return;
+        const [cx, cz] = i < 3 ? [berries[i].x, berries[i].z] : path(i === 3 ? 0.38 : 0.7, 0);
+        [b.hx, b.hz] = near(cx, cz, 9, 14, 1.5);
+        Object.assign(b, { x: b.hx, z: b.hz, state: 'roam', wait: Math.random() * 2, yaw: Math.random() * 6 });
+        pickPatrolTarget(b, 8);
+      });
+      piles.forEach((p, i) => {
+        p.active = p.g.visible = on;
+        if (!on) return;
+        const [cx, cz] = i < 3 ? [berries[i].x, berries[i].z] : path(0.12 + (i - 3) * 0.15, i % 2 ? 10 : -10);
+        [p.x, p.z] = near(cx, cz, i < 3 ? 7 : 0, i < 3 ? 12 : 9, 2);
+        p.g.position.set(p.x, heightAt(p.x, p.z) - 0.05, p.z);
+      });
+      acornsLeft = on ? ACORNS : 0; acorn.state = 'none'; acorn.g.visible = false; hidden = false; stillT = 0;
+      starSky.visible = S.sky === 'midnight';
+      showAcorns();
+    }
+
     // ===== 물체: 구름 =====
     const clouds = [];
     {
@@ -995,7 +1147,8 @@
     let stage = 0;                // 지금 단계 (0 = 1단계)
     let goal = STAGES[0].goal;    // 지금 단계의 산삼터
     let timeLeft = TIME_LIMIT, score = 0, stageStartScore = 0, dewCount = 0, invuln = 0, boost = 0, cheerTime = 0, glow = 0;
-    const isNight = () => STAGES[stage].sky === 'night';
+    let acornsLeft = 0, hidden = false, stillT = 0;   // 남은 도토리 · 낙엽 속에 숨었는지 · 가만히 있은 시간
+    const isNight = () => STAGES[stage].sky === 'night' || STAGES[stage].sky === 'midnight';
     const keys = {};
     const key = (...codes) => codes.some(c => keys[c]);
 
@@ -1066,7 +1219,7 @@
       score = stageStartScore = sumBefore(n);
       nightK = 0; extraSight = 0;
       applySky(S.sky);
-      const night = S.sky === 'night';
+      const night = isNight();
       for (const c of clouds) c.visible = !night;   // 밤하늘엔 구름 대신 어둠
       for (const d of drops) {                      // 밤에는 이슬방울 → 반딧불이
         d.material = night ? fireflyMat : d.userData.dewMat;
@@ -1077,7 +1230,8 @@
       }
       placeStageCreatures(n);
       placeBerries(n);
-      moon.visible = night;
+      placeNightThings(n);
+      moon.visible = S.sky === 'night';
       for (const h of guards) {
         Object.assign(h, { x: h.hx, z: h.hz, state: 'patrol', wait: Math.random() * 2, yaw: Math.random() * 6, sweep: 0 });
         pickPatrolTarget(h);
@@ -1136,6 +1290,11 @@
                         tone(1568, 0.36, 0.6, 'triangle', 0.28); },                                      // 빠바밤 빠~
       win:      () => { [523, 659, 784, 659, 784].forEach((f, i) => tone(f, i * 0.12, 0.2));
                         tone(1047, 0.6, 0.9, 'triangle', 0.3); tone(523, 0.6, 0.9, 'sine', 0.2); },     // 최종 성공 팡파르
+      snort:    () => { tone(150, 0, 0.12, 'sawtooth', 0.16, 90); tone(140, 0.16, 0.16, 'sawtooth', 0.16, 75); },   // 킁킁
+      boar:     () => { tone(120, 0, 0.35, 'sawtooth', 0.2, 60); tone(90, 0, 0.4, 'sine', 0.4, 45); },                // 쿠웅
+      thud:     () => { tone(100, 0, 0.25, 'sine', 0.4, 45); tone(420, 0.12, 0.3, 'triangle', 0.1, 300); },           // 나무에 쿵
+      throw:    () => tone(500, 0, 0.18, 'sine', 0.18, 900),                                                          // 휙
+      leaves:   () => [900, 1200, 800].forEach((f, i) => tone(f, i * 0.05, 0.05, 'triangle', 0.07)),                  // 바스락
       seed:     () => [784, 988, 1319].forEach((f, i) => tone(f, i * 0.07, 0.16, 'triangle', 0.22)),      // 씨앗 ↗
       open:     () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, i * 0.1, 0.35, 'triangle', 0.22)), // 산삼터가 열림
       lose:     () => [523, 466, 392, 330].forEach((f, i) => tone(f, i * 0.18, 0.3, 'triangle', 0.2)), // 시간 끝 ↘
@@ -1173,7 +1332,7 @@
       state = 'play';
       sfx('start');
       ui.overlay.classList.add('hidden');
-      toast(['새벽 숲, 우리 터를 찾아 출발!', '산삼 씨앗 2개를 모아 산삼터를 여세요!', '씨앗 3개! 손전등 빛을 피하세요 🔦'][stage]);
+      toast(['새벽 숲, 우리 터를 찾아 출발!', '산삼 씨앗 2개를 모아 산삼터를 여세요!', '씨앗 3개! 손전등 빛을 피하세요 🔦', '북극성 쪽으로! 멧돼지를 조심하세요 🐗'][stage]);
     }
     // 단계 소개 한 장: 꼭 알아야 할 것만 짧게
     const tip = (icon, text) => `<li><i>${icon}</i><span>${text}</span></li>`;
@@ -1189,6 +1348,10 @@
         + tip('🔦', `불법 채취자의 <b>손전등 빛</b>에 닿으면 들켜요.<br>잡히면 <b>-${POACHER_PENALTY}초</b>`)
         + tip('⛰️', '비탈길과 물속에서는 느려져요.')
         + tip('✨', `반딧불이는 <b>+${DEW_SCORE}점, +${DEW_TIME}초</b><br>주변이 환해져요.`), ''],
+      ['4단계 · 별이 뜬 한밤중', tip('⭐', '<b>북극성</b> 쪽에 산삼터가 있어요. 씨앗은 <b>3개</b>!')
+        + tip('🐗', `멧돼지는 곧장 달려들어요. <b>옆으로</b> 비켜요!<br>받히면 <b>-${BOAR_PENALTY}초</b>`)
+        + tip('🌰', `${IS_TOUCH ? '도토리 버튼' : '<b>F 키</b>'}로 던지면 멧돼지가 먹으러 가요. <b>${ACORNS}번</b>`)
+        + tip('🍂', '낙엽 속에 <b>가만히</b> 있으면 손전등에 안 들켜요.'), ''],
     ];
     function showIntro(n) {
       loadStage(n);
@@ -1208,7 +1371,7 @@
       const bestHtml = checkBest();
       prog = freshProgress(); saveProgress();   // 한 판이 끝났으니 진행 기록은 비움
       showOverlay('모든 터를 찾았어요!',
-        `<p>산양삼이 심마니와 다람쥐, 불법 채취자까지 모두 피해<br>가족 곁에 뿌리를 내렸어요. 🌙</p>
+        `<p>산양삼이 심마니와 다람쥐, 불법 채취자, 멧돼지까지 모두 피해<br>가족 곁에 뿌리를 내렸어요. 🌙</p>
          <p>${per}</p>
          <p style="font-size:22px">최종 점수 <b>${score}</b></p>${bestHtml}`, [['처음부터 새로 하기', newGame]]);
     }
@@ -1226,7 +1389,7 @@
         score = sumBefore(n + 1);
         const summary = `<p>남은 시간 <b>${fmtTime(timeLeft)}</b> · ${isNight() ? '반딧불이' : '이슬방울'} <b>${dewCount}개</b> · 시간 보너스 <b>+${bonus}</b></p>
           <p>이번 ${n + 1}단계 점수 <b>${earned}</b>${prev !== undefined ? (earned > prev ? ` · 🎉 지난번(${prev})보다 좋아요!` : ` · 지난번 <b>${prev}</b>점이 더 좋아서 그대로 둬요`) : ''}</p>`;
-        const ARRIVED = ['산삼 가족이 사는 첫 번째 터에 도착했어요!', '더 깊은 숲 속 두 번째 터에 도착했어요!', '골짜기 끝, 마지막 산삼터에 도착했어요!'];
+        const ARRIVED = ['산삼 가족이 사는 첫 번째 터에 도착했어요!', '더 깊은 숲 속 두 번째 터에 도착했어요!', '골짜기 끝 세 번째 터에 도착했어요!', '북극성 아래, 마지막 산삼터에 도착했어요!'];
         if (n < LAST) {
           state = 'clear';
           sfx('arrive');
@@ -1294,6 +1457,9 @@
       const clamp1 = v => Math.max(-1, Math.min(1, v));
       const fwd = clamp1((key('KeyW', 'ArrowUp') ? 1 : 0) - (key('KeyS', 'ArrowDown') ? 1 : 0) + touch.fwd);
       const turn = clamp1((key('KeyA', 'ArrowLeft') ? 1 : 0) - (key('KeyD', 'ArrowRight') ? 1 : 0) + touch.turn);
+      stillT = fwd === 0 && P.onGround && piles.some(p => p.active && Math.hypot(P.x - p.x, P.z - p.z) < LEAF_R) ? stillT + dt : 0;
+      if (stillT > 0.25 && !hidden) sfx('leaves');
+      hidden = stillT > 0.25;
       P.yaw += turn * TURN_SPEED * dt;
       let speed = (fwd > 0 ? PLAYER_SPEED : PLAYER_SPEED * 0.55) * (boost > 0 ? BOOST_MUL : 1);  // 이슬 먹으면 잠깐 빨라짐
       slowWhy = '';
@@ -1362,13 +1528,16 @@
     }
 
     function updateHunters(dt, t) {
-      const canSee = state === 'play' && invuln <= 0;
+      const canSee = state === 'play' && invuln <= 0 && !hidden;   // 낙엽 속에 숨으면 못 봄
       for (const h of guards) {
         if (!h.active) continue;
         h.moving = 0;
         const dx = P.x - h.x, dz = P.z - h.z, d = Math.hypot(dx, dz);
         if (h.state === 'stun') {                   // 놓쳐서 어리둥절
           h.yaw += dt * 5;
+          if ((h.timer -= dt) <= 0) { h.state = 'patrol'; pickPatrolTarget(h); }
+        } else if (h.state === 'flee') {            // 멧돼지에게 받혀 달아나는 채취자
+          stepToward(h, h.tx, h.tz, 7, dt);
           if ((h.timer -= dt) <= 0) { h.state = 'patrol'; pickPatrolTarget(h); }
         } else if (h.state === 'patrol') {          // 천천히 산을 뒤지는 중 (채취자는 손전등을 좌우로 훑음)
           if (h.poacher) h.sweep = Math.sin(t * 1.1 + h.hx * 0.37) * FL_SWEEP;
@@ -1460,14 +1629,100 @@
       }
     }
 
+    // ===== 멧돼지 움직임 =====
+    // roam: 땅을 파며 어슬렁 · aim: 노려봄 · charge: 곧장 돌진 · dizzy: 나무에 쿵 · lured: 도토리 쪽으로 · eat: 도토리 냠냠 · rest: 숨 고르기
+    function rammed(b) {
+      timeLeft = Math.max(0, timeLeft - BOAR_PENALTY);
+      const sx = Math.cos(b.yaw), sz = -Math.sin(b.yaw), side = (P.x - b.x) * sx + (P.z - b.z) * sz < 0 ? -1 : 1;
+      P.x += sx * side * 7; P.z += sz * side * 7;   // 옆으로 튕겨 나감
+      P.vy = 9; P.onGround = false;
+      pushOut(P, 0.5);
+      b.state = 'rest'; b.timer = 2.5;
+      invuln = 3;
+      toast(`멧돼지에게 받혔어요! 시간 -${BOAR_PENALTY}초`, '#ffd0d0');
+      sfx('boar');
+    }
+    function updateBoars(dt, t) {
+      const canSee = state === 'play' && invuln <= 0;
+      for (const b of boars) {
+        if (!b.active) continue;
+        b.moving = 0;
+        const dx = P.x - b.x, dz = P.z - b.z, d = Math.hypot(dx, dz), calm = b.state === 'roam' || b.state === 'aim' || b.state === 'charge' || b.state === 'rest';
+        if (acorn.state === 'lie' && calm && Math.hypot(acorn.x - b.x, acorn.z - b.z) < ACORN_SMELL) { b.state = 'lured'; b.timer = 7; }
+        if (b.state === 'roam') {
+          if (canSee && d < BOAR_SEE && ((dx * Math.sin(b.yaw) + dz * Math.cos(b.yaw)) / (d || 1) > 0.1 || d < 9)) { b.state = 'aim'; b.timer = BOAR_AIM; toast('🐗 멧돼지가 노려봐요! 옆으로 비켜요', '#ffe08a'); sfx('snort'); }
+          else if (b.wait > 0) b.wait -= dt;
+          else if (stepToward(b, b.tx, b.tz, BOAR_WALK, dt) < 0.5) { b.wait = 1 + Math.random() * 2; pickPatrolTarget(b, 8); }
+        } else if (b.state === 'aim') {
+          b.yaw = lerpAngle(b.yaw, Math.atan2(dx, dz), 1 - Math.exp(-9 * dt));
+          if (!canSee) b.state = 'roam';
+          else if ((b.timer -= dt) <= 0) { b.state = 'charge'; b.timer = BOAR_TIME; b.yaw = Math.atan2(dx, dz); }
+        } else if (b.state === 'charge') {
+          let turn = Math.atan2(dx, dz) - b.yaw; turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+          if (Math.abs(turn) < 1.2) b.yaw += THREE.MathUtils.clamp(turn, -BOAR_TURN * dt, BOAR_TURN * dt);
+          const sp = BOAR_CHARGE * moveFactor(b.x, b.z, Math.sin(b.yaw), Math.cos(b.yaw));
+          b.x += Math.sin(b.yaw) * sp * dt; b.z += Math.cos(b.yaw) * sp * dt; b.moving = sp;
+          if (obstacles.some(o => Math.hypot(b.x + Math.sin(b.yaw) - o.x, b.z + Math.cos(b.yaw) - o.z) < o.r + 0.6)) {
+            b.state = 'dizzy'; b.timer = 3; if (d < 30) sfx('thud');
+          } else if ((b.timer -= dt) <= 0 || !canSee) { b.state = 'rest'; b.timer = 2; }
+          for (const h of poachers) if (h.active && h.state !== 'flee' && Math.hypot(h.x - b.x, h.z - b.z) < 1.9) {   // 채취자를 들이받아 쫓아냄
+            h.state = 'flee'; h.timer = 5; h.sweep = 0; h.tx = h.x + Math.sin(b.yaw) * 45; h.tz = h.z + Math.cos(b.yaw) * 45;
+            toast('멧돼지가 불법 채취자를 쫓아냈어요!', '#c8ffd0');
+          }
+          if (b.state === 'charge' && canSee && Math.hypot(P.x - b.x, P.z - b.z) < 1.5 && P.y - heightAt(P.x, P.z) < 1.3) rammed(b);
+        } else if (b.state === 'lured') {
+          if (stepToward(b, acorn.x, acorn.z, 6, dt) < 1.3) { b.state = 'eat'; b.timer = 4; }
+          else if ((b.timer -= dt) <= 0 || acorn.state !== 'lie') { b.state = 'rest'; b.timer = 1; }
+        } else if ((b.timer -= dt) <= 0) { b.state = 'roam'; pickPatrolTarget(b, 8); }   // dizzy · eat · rest 가 끝남
+        pushOut(b, 0.8);
+
+        b.alert.visible = b.state === 'aim' || b.state === 'charge';
+        b.phase += dt * b.moving * 1.7;
+        const sw = b.moving ? Math.sin(b.phase) * 0.7 : b.state === 'aim' ? Math.sin(t * 16) * 0.35 : 0;   // 노려볼 땐 앞발로 땅을 긁음
+        b.legs[0].rotation.x = sw; b.legs[1].rotation.x = b.state === 'aim' ? 0 : -sw;
+        b.legs[2].rotation.x = b.moving ? -sw : 0; b.legs[3].rotation.x = b.moving ? sw : 0;
+        b.inner.rotation.z = b.state === 'dizzy' ? Math.sin(t * 7) * 0.22 : 0;
+        b.inner.rotation.x = b.state === 'eat' || (b.state === 'roam' && b.wait > 0) ? 0.14 + Math.sin(t * 9) * 0.05 : 0;
+        b.root.position.set(b.x, heightAt(b.x, b.z), b.z);
+        b.root.rotation.y = b.yaw;
+      }
+    }
+
+    // ===== 도토리 던지기: 앞쪽으로 던지면 가까운 멧돼지가 먹으러 감 =====
+    const acornBtn = $('acornBtn');
+    function showAcorns() {
+      acornBtn.style.display = STAGES[stage].boars ? 'block' : 'none';
+      acornBtn.innerHTML = `🌰 ${acornsLeft}${IS_TOUCH ? '' : '<br>F 키'}`;
+      acornBtn.disabled = !acornsLeft;
+    }
+    function throwAcorn() {
+      if (state !== 'play' || !acornsLeft || acorn.state === 'fly') return;
+      acornsLeft--; showAcorns(); sfx('throw');
+      Object.assign(acorn, { state: 'fly', t: 0, x0: P.x, y0: P.y + 1.6, z0: P.z,
+        x: THREE.MathUtils.clamp(P.x + Math.sin(P.yaw) * ACORN_FAR, -LIMIT, LIMIT), z: THREE.MathUtils.clamp(P.z + Math.cos(P.yaw) * ACORN_FAR, -LIMIT, LIMIT) });
+      acorn.g.visible = true;
+    }
+    function updateAcorn(dt) {
+      if (acorn.state === 'none') return;
+      acorn.t += dt;
+      const y1 = heightAt(acorn.x, acorn.z) + 0.3;
+      if (acorn.state === 'fly') {
+        const k = Math.min(1, acorn.t / 0.65);
+        acorn.g.position.set(acorn.x0 + (acorn.x - acorn.x0) * k, acorn.y0 + (y1 - acorn.y0) * k + Math.sin(k * Math.PI) * 3, acorn.z0 + (acorn.z - acorn.z0) * k);
+        acorn.g.rotation.x = k * 9;
+        if (k >= 1) { acorn.state = 'lie'; acorn.t = 0; }
+      } else if (acorn.t > 7) { acorn.state = 'none'; acorn.g.visible = false; }
+    }
+
     // ===== 카메라 따라가기 =====
     const camGoal = new THREE.Vector3(), lookAt = new THREE.Vector3(), lookGoal = new THREE.Vector3();
     function updateCamera(dt, snap = false) {
       const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
-      camGoal.set(P.x - fx * 7.5, P.y + 3.8, P.z - fz * 7.5);
+      const up = starSky.visible;   // 4단계는 별이 보이게 고개를 조금 듦
+      camGoal.set(P.x - fx * 7.5, P.y + (up ? 3.5 : 3.8), P.z - fz * 7.5);
       const minY = heightAt(camGoal.x, camGoal.z) + 1.2;   // 언덕 속으로 파고들지 않게
       if (camGoal.y < minY) camGoal.y = minY;
-      lookGoal.set(P.x, P.y + 1.4, P.z);
+      lookGoal.set(P.x, P.y + (up ? 2.4 : 1.4), P.z);
       camera.position.lerp(camGoal, snap ? 1 : 1 - Math.exp(-4 * dt));
       lookAt.lerp(lookGoal, snap ? 1 : 1 - Math.exp(-8 * dt));
       camera.lookAt(lookAt);
@@ -1484,7 +1739,7 @@
       ui.dist.textContent = Math.round(far(aim));
       ui.seedPill.style.display = all ? '' : 'none';
       ui.seeds.textContent = `${all - left.length}/${all}`;
-      const fx = glow > 0 ? '✨ <b>환해짐!</b>' : boost > 0 ? '💧 <b>빨라짐!</b>' : slowWhy;
+      const fx = hidden ? '🍂 <b>숨었어요!</b>' : glow > 0 ? '✨ <b>환해짐!</b>' : boost > 0 ? '💧 <b>빨라짐!</b>' : slowWhy;
       if (ui.boost.innerHTML !== fx && fx) ui.boost.innerHTML = fx;
       ui.boost.style.display = fx && state === 'play' ? '' : 'none';
       let rel = Math.atan2(aim.x - P.x, aim.z - P.z) - P.yaw;
@@ -1496,6 +1751,7 @@
     addEventListener('keydown', e => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
       keys[e.code] = true;
+      if (e.code === 'KeyF' && !e.repeat) throwAcorn();
       if (e.code === 'Enter' && state !== 'play' && !e.repeat && overlayActs[0]) overlayActs[0][1]();
     });
     addEventListener('keyup', e => { keys[e.code] = false; });
@@ -1546,6 +1802,7 @@
     const setJump = on => { touch.jump = on; jumpBtn.classList.toggle('on', on); };
     jumpBtn.addEventListener('pointerdown', e => { try { jumpBtn.setPointerCapture(e.pointerId); } catch {} setJump(true); e.preventDefault(); });
     for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) jumpBtn.addEventListener(ev, () => setJump(false));
+    acornBtn.addEventListener('pointerdown', e => { throwAcorn(); e.preventDefault(); });
     addEventListener('blur', () => { releaseStick(); setJump(false); });
     document.addEventListener('contextmenu', e => e.preventDefault());   // 길게 눌러도 메뉴가 뜨지 않게
     placeStickHome();
@@ -1555,7 +1812,7 @@
     showOverlay('산양삼의 터 찾기',
       `<p>깊고 넓은 산속, 작은 산양삼이<br>산삼 가족을 찾아 길을 나섰어요.</p>
        <p class="big"><b>1분 30초</b> 안에<br>빛기둥이 솟은 <b>산삼터</b>로!</p>
-       <div class="keys">🌅 1단계 새벽 · ☀️ 2단계 낮 · 🌙 3단계 밤</div>${titleNote()}`, titleButtons());
+       <div class="keys">🌅 새벽 → ☀️ 낮 → 🌙 저녁 → ⭐ 한밤중</div>${titleNote()}`, titleButtons());
 
     // 처음 화면 버튼: 저장된 진행이 있으면 이어하기
     function titleButtons() {
@@ -1580,7 +1837,7 @@
         invuln = Math.max(0, invuln - dt);
         boost = Math.max(0, boost - dt);
         glow = Math.max(0, glow - dt);
-        if (isNight()) nightK = THREE.MathUtils.smoothstep(TIME_LIMIT - timeLeft, 0, 40);   // 40초에 걸쳐 해가 짐
+        if (STAGES[stage].sky === 'night') nightK = THREE.MathUtils.smoothstep(TIME_LIMIT - timeLeft, 0, 40);   // 40초에 걸쳐 해가 짐
         for (const d of drops) {   // 이슬방울 줍기: 점수 + 시간 + 잠깐 빨라짐
           if (d.visible && Math.hypot(d.position.x - P.x, d.position.z - P.z) < 1.3 && Math.abs(d.position.y - (P.y + 1)) < 1.5) {
             d.visible = false; score += DEW_SCORE; dewCount++;
@@ -1611,13 +1868,15 @@
       }
       updateHunters(dt, t);
       updateSquirrels(dt, t);
+      updateBoars(dt, t);
+      updateAcorn(dt);
 
       // 밤: 하늘이 점점 어두워지고, 산양삼 주변만 은은하게 · 반딧불이를 먹으면 환하게
       if (isNight()) {
         const g = glow > 0 ? Math.min(1, glow, (GLOW_TIME - glow) * 4) : 0;   // 부드럽게 켜지고 꺼짐
         extraSight = g * 45;
-        applySky('night');
-        lantern.intensity = 2 + nightK * 3 + g * 9;
+        applySky(STAGES[stage].sky);
+        lantern.intensity = 2 + (starSky.visible ? 1 : nightK) * 3 + g * 9;
       } else lantern.intensity = 0;
 
       // 산삼터에 심긴 산삼 가족: 잎이 살랑살랑, 도착하면 폴짝폴짝 반겨줌
@@ -1639,7 +1898,7 @@
       if (state === 'win' || state === 'clear') bounce = Math.abs(Math.sin(t * 6)) * 0.8;
       ginseng.root.position.set(P.x, P.y, P.z);
       ginseng.root.rotation.y = P.yaw;
-      ginseng.inner.position.y = bounce;
+      ginseng.inner.position.y = hidden ? -0.75 : bounce;   // 숨으면 낙엽 위로 잎만 쏙
       const legSwing = P.onGround ? Math.sin(P.phase) * 0.5 : 0.4;
       ginseng.legs[0].rotation.x = legSwing;
       ginseng.legs[1].rotation.x = P.onGround ? -legSwing : -0.4;
@@ -1651,6 +1910,11 @@
 
       // 목표 · 이슬 · 구름 움직임
       for (const b of berries) { b.fruit.rotation.y = t * 1.2; b.fruit.position.y = 1.25 + Math.sin(t * 2.4 + b.x) * 0.08; }
+      if (starSky.visible) {   // 별은 아주 멀리 있어서 늘 같은 쪽에 보임 · 북극성은 반짝반짝
+        starSky.position.copy(camera.position);
+        polaris.scale.setScalar(12 + Math.sin(t * 2.6) * 2.2 + Math.sin(t * 7.3) * 0.9);
+        polaris.material.rotation = Math.sin(t * 0.6) * 0.12;
+      }
       if (moon.visible) {   // 초승달은 해가 지면서 또렷해지고, 멀리 있어서 늘 같은 쪽에 보임
         moon.position.set(P.x - 40, P.y + 15.5, P.z + 80);
         moon.lookAt(camera.position);
