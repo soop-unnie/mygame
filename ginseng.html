@@ -68,6 +68,7 @@
       max-height: calc(100% - 24px); overflow-y: auto; box-sizing: border-box; margin: 0 12px;
       box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3); line-height: 1.6; word-break: keep-all;
     }
+    .card #made { margin: 12px 0 0; font-size: 13px; letter-spacing: .04em; color: #6b7560; }
     .card h1 { margin: 0 0 10px; font-size: 30px; color: #3c7a2e; }
     .card p { margin: 8px 0; font-size: 16px; }
     .card .keys { background: #eef5e6; border-radius: 12px; padding: 10px; font-size: 15px; }
@@ -153,6 +154,7 @@
       <h1 id="ovTitle"></h1>
       <div id="ovBody"></div>
       <div id="ovButtons"></div>
+      <p id="made">Made by SOOP-UNNIE</p>
     </div>
   </div>
 
@@ -939,6 +941,7 @@
       ui.title.textContent = title;
       ui.body.innerHTML = html;
       overlayActs = buttons;
+      $('made').hidden = title !== '산양삼의 터 찾기';   // 만든이 표시는 첫 화면에만
       ui.buttons.innerHTML = '';
       buttons.forEach(([label, act], i) => {
         const b = document.createElement('button');
