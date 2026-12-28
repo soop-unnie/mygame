@@ -1011,8 +1011,8 @@
       const rail = put(oldTree, new THREE.TorusGeometry(6.4, 0.05, 5, 48), wood, 0, 0.58, 0); rail.rotation.x = Math.PI / 2;
       const c = document.createElement('canvas'); c.width = 256; c.height = 160;
       const g = c.getContext('2d'); g.fillStyle = '#d9d2c0'; g.fillRect(0, 0, 256, 160); g.fillStyle = '#3a3226'; g.textAlign = 'center';
-      g.font = 'bold 64px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif'; g.fillText('보호수', 128, 78);
-      g.font = '30px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif'; g.fillText('은행나무', 128, 126);
+      g.font = 'bold 40px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif'; g.fillText('반계리 은행나무', 128, 78, 236);
+      g.font = '30px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif'; g.fillText('원주 · 천연기념물', 128, 126, 236);
       const face = new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(c), roughness: 1 }); face.map.colorSpace = THREE.SRGBColorSpace;
       const sign = put(oldTree, new THREE.BoxGeometry(1.9, 1.2, 0.25), [stone, stone, stone, stone, face, face], 5.3, 0.75, 5.3);
       sign.rotation.y = Math.PI / 4;
