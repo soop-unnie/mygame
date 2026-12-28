@@ -194,8 +194,8 @@
     // 단계별 출발 지점 · 목표 지점(우리 터) · 심마니 수 · 다람쥐 수 · 불법 채취자 수 · 산삼 씨앗 수 · 시간대
     const STAGES = [
       { start: { x: -105, z: 105 }, goal: { x: 100, z: -95 },  hunters: 16, squirrels: 0,  poachers: 0, berries: 0, seed: 11, sky: 'dawn' },
-      { start: { x: 105, z: 105 },  goal: { x: -100, z: -100 }, hunters: 12, squirrels: 16, poachers: 0, berries: 2, seed: 22, sky: 'day' },
-      { start: { x: 0, z: -112 },   goal: { x: 5, z: 102 },     hunters: 5,  squirrels: 6,  poachers: 10, berries: 3, seed: 33, sky: 'night' },
+      { start: { x: 105, z: 105 },  goal: { x: -100, z: -100 }, hunters: 6, squirrels: 6, poachers: 0, berries: 2, seed: 22, sky: 'day' },
+      { start: { x: 0, z: -112 },   goal: { x: 5, z: 102 },     hunters: 3,  squirrels: 4,  poachers: 8, berries: 3, seed: 33, sky: 'night' },
       { start: { x: 106, z: -20 },  goal: { x: -104, z: 28 },   hunters: 0,  squirrels: 0,  poachers: 8, berries: 3, boars: 5, seed: 44, sky: 'midnight' },
     ];
     const GOAL_RADIUS = 4;
@@ -225,8 +225,9 @@
     const LEAF_MAX = 9, LEAF_R = 1.9;    // 낙엽 더미 (4단계): 안에서 가만히 있으면 손전등에 안 들킴
 
     // 산삼 씨앗: 모두 모아야 산삼터가 열림. 곧장 달리는 길에서 벗어난 곳에, 할 때마다 다른 자리에 놓임
-    const BERRY_OFF = [[0, 0], [38, 60], [26, 42], [28, 46]];       // 단계별로 길에서 벗어난 거리 (최소, 최대)
-    const BERRY_TRIP = [[0, 0], [360, 410], [275, 315], [275, 315]];  // 단계별로 씨앗을 다 들르는 길이 (운에 따라 너무 쉽거나 어렵지 않게)
+    const BERRY_TIME = 15, BERRY_SCORE = 30;              // 씨앗 하나마다 늘어나는 시간(초) · 점수
+    const BERRY_OFF = [[0, 0], [22, 40], [16, 30], [28, 46]];       // 단계별로 길에서 벗어난 거리 (최소, 최대)
+    const BERRY_TRIP = [[0, 0], [315, 350], [235, 265], [275, 315]];  // 단계별로 씨앗을 다 들르는 길이 (운에 따라 너무 쉽거나 어렵지 않게)
 
     // 매번 같은 숲이 나오도록 정해진 씨앗값 난수
     function mulberry32(a) {
@@ -253,7 +254,7 @@
       const dx = Math.abs(x - streamX(z)), vz = valleyZ(z);
       return { dx, vz, floor: floorH(z) };
     }
-    let valleyOn = true;   // 골짜기는 2·3단계에만 (1단계는 편한 원래 숲)
+    let valleyOn = true;   // 골짜기는 3·4단계에만 (1·2단계는 편한 원래 숲)
     const inWater = (x, z) => valleyOn && streamOn(z) > 0.5 && Math.abs(x - streamX(z)) < 1.9;
     const onStairs = (x, z) => valleyOn && Math.abs(x - trailX(z)) < TRAIL_W + 0.3 && RAMPS.some(r => Math.abs(z - r) < RAMP_LEN / 2 + 1);
 
@@ -1146,7 +1147,7 @@
     let state = 'ready';          // ready → play → clear(다음 단계로) / win(모두 성공) / lose
     let stage = 0;                // 지금 단계 (0 = 1단계)
     let goal = STAGES[0].goal;    // 지금 단계의 산삼터
-    let timeLeft = TIME_LIMIT, score = 0, stageStartScore = 0, dewCount = 0, invuln = 0, boost = 0, cheerTime = 0, glow = 0;
+    let timeLeft = TIME_LIMIT, elapsed = 0, score = 0, stageStartScore = 0, dewCount = 0, invuln = 0, boost = 0, cheerTime = 0, glow = 0;
     let acornsLeft = 0, hidden = false, stillT = 0;   // 남은 도토리 · 낙엽 속에 숨었는지 · 가만히 있은 시간
     const isNight = () => STAGES[stage].sky === 'night' || STAGES[stage].sky === 'midnight';
     const keys = {};
@@ -1191,7 +1192,7 @@
       h.tz = THREE.MathUtils.clamp(h.hz + Math.sin(a) * r, -LIMIT, LIMIT);
     }
 
-    // 골짜기 켜기/끄기: 1단계는 원래의 편한 숲, 2·3단계는 시냇물이 흐르는 골짜기
+    // 골짜기 켜기/끄기: 1·2단계는 원래의 편한 숲, 3·4단계는 시냇물이 흐르는 골짜기
     function setValley(on) {
       if (valleyOn === on) return;
       valleyOn = on;
@@ -1210,12 +1211,12 @@
     function loadStage(n) {
       stage = n;
       const S = STAGES[n];
-      setValley(n >= 1);
+      setValley(n >= 2);
       goal = S.goal;
       goalGroup.position.set(goal.x, CLEARINGS[n].h, goal.z);
       Object.assign(P, { x: S.start.x, z: S.start.z, y: heightAt(S.start.x, S.start.z), vy: 0, onGround: true,
                          yaw: Math.atan2(goal.x - S.start.x, goal.z - S.start.z) });
-      timeLeft = TIME_LIMIT; dewCount = 0; invuln = 0; boost = 0; cheerTime = 0; glow = 0;
+      timeLeft = TIME_LIMIT; elapsed = 0; dewCount = 0; invuln = 0; boost = 0; cheerTime = 0; glow = 0;
       score = stageStartScore = sumBefore(n);
       nightK = 0; extraSight = 0;
       applySky(S.sky);
@@ -1342,9 +1343,9 @@
     const INTRO = [
       ['1단계 · 새벽 숲', tip('👀', `심마니 머리 위에 <b class="hot">!</b> 가 뜨면 도망치세요.<br>잡히면 <b>-${PENALTY}초</b>`)
         + tip('💧', `이슬방울은 <b>+${DEW_SCORE}점, +${DEW_TIME}초</b><br>잠깐 빨라져요.`), KEYS_HTML],
-      ['2단계 · 한낮의 숲', tip('🔴', '<b>산삼 씨앗 2개</b>를 모아야 산삼터가 열려요.<br>씨앗 자리는 할 때마다 바뀌어요.')
+      ['2단계 · 한낮의 숲', tip('🔴', '<b>산삼 씨앗 2개</b>를 모아야 산삼터가 열려요.<br>하나 찾을 때마다 <b>+' + BERRY_SCORE + '점, +' + BERRY_TIME + '초</b>')
         + tip('🐿️', `다람쥐가 노려보면 곧 달려들어요. 비키거나 점프!<br>부딪히면 <b>-${SQ_PENALTY}초</b>`), ''],
-      ['3단계 · 해가 지는 골짜기', tip('🔴', '이번엔 <b>산삼 씨앗 3개</b>를 모아요.')
+      ['3단계 · 해가 지는 골짜기', tip('🔴', '이번엔 <b>산삼 씨앗 3개</b>! 찾을 때마다 <b>+' + BERRY_TIME + '초</b>')
         + tip('🔦', `불법 채취자의 <b>손전등 빛</b>에 닿으면 들켜요.<br>잡히면 <b>-${POACHER_PENALTY}초</b>`)
         + tip('⛰️', '비탈길과 물속에서는 느려져요.')
         + tip('✨', `반딧불이는 <b>+${DEW_SCORE}점, +${DEW_TIME}초</b><br>주변이 환해져요.`), ''],
@@ -1833,11 +1834,11 @@
 
       if (state === 'play') {
         updatePlayer(dt);
-        timeLeft -= dt;
+        timeLeft -= dt; elapsed += dt;
         invuln = Math.max(0, invuln - dt);
         boost = Math.max(0, boost - dt);
         glow = Math.max(0, glow - dt);
-        if (STAGES[stage].sky === 'night') nightK = THREE.MathUtils.smoothstep(TIME_LIMIT - timeLeft, 0, 40);   // 40초에 걸쳐 해가 짐
+        if (STAGES[stage].sky === 'night') nightK = THREE.MathUtils.smoothstep(elapsed, 0, 40);   // 40초에 걸쳐 해가 짐
         for (const d of drops) {   // 이슬방울 줍기: 점수 + 시간 + 잠깐 빨라짐
           if (d.visible && Math.hypot(d.position.x - P.x, d.position.z - P.z) < 1.3 && Math.abs(d.position.y - (P.y + 1)) < 1.5) {
             d.visible = false; score += DEW_SCORE; dewCount++;
@@ -1858,10 +1859,11 @@
         for (const b of berries) {   // 산삼 씨앗 줍기: 다 모으면 산삼터가 열림
           if (!b.left || Math.hypot(b.x - P.x, b.z - P.z) > 1.7 || P.y - b.g.position.y > 2.6) continue;
           b.left = b.g.visible = false;
+          timeLeft += BERRY_TIME; score += BERRY_SCORE;
           showGoal();
           const left = berriesLeft();
           sfx(left ? 'seed' : 'open');
-          toast(left ? `산삼 씨앗을 찾았어요! ${left}개 남았어요` : '산삼터가 열렸어요! 빛기둥으로 가요 ✨', '#ffd6d1');
+          toast(left ? `산삼 씨앗! 시간 +${BERRY_TIME}초 · ${left}개 남았어요` : `시간 +${BERRY_TIME}초 · 산삼터가 열렸어요! ✨`, '#ffd6d1');
         }
         if (goalDistance() < GOAL_RADIUS && berriesLeft() === 0) endGame(true);
         else if (timeLeft <= 0) { timeLeft = 0; endGame(false); }
