@@ -259,7 +259,7 @@
       return { dx, vz, floor: floorH(z) };
     }
     // 연못 (2단계): 골짜기가 없을 때 비어 있던 들판 가운데에
-    const POND = { x: 9.4, z: 25, r: 6.4, h: 0 }, OLD_TREE = { x: -4, z: -22 };
+    const POND = { x: 9.4, z: 25, r: 6.4, h: 0 }, OLD_TREE = { x: -4, z: -22, h: 0 };
     let pondOn = false;
     let valleyOn = true;   // 골짜기는 3·4단계에만 (1·2단계는 편한 원래 숲)
     const inWater = (x, z) => pondOn && Math.hypot(x - POND.x, z - POND.z) < POND.r - 0.5 || valleyOn && streamOn(z) > 0.5 && Math.abs(x - streamX(z)) < 1.9;
@@ -282,6 +282,8 @@
       if (pondOn) {   // 연못가는 평평하게, 가운데는 옴폭하게
         const d = Math.hypot(x - POND.x, z - POND.z), w = 1 - ss(d, 8, 15);
         if (d < 15) h = h * (1 - w) + POND.h * w - 1.0 * (1 - ss(d, 4.6, 7));
+        const k = 1 - ss(Math.hypot(x - OLD_TREE.x, z - OLD_TREE.z), 8.5, 15);   // 보호수 둘레도 평평하게
+        h += (OLD_TREE.h - h) * k;
       }
       const e = Math.max(Math.abs(x), Math.abs(z));
       if (e > 125) {
@@ -389,7 +391,7 @@
         if (sOn > 0) c.lerp(bedC, (1 - ss(Math.abs(x - streamX(z)), 2.2, 3.6)) * sOn);
         if (vz > 0) c.lerp(dirtC, (1 - ss(Math.abs(x - trailX(z)), TRAIL_W - 0.4, TRAIL_W + 1.2)) * vz * 0.9);
         if (pondOn) c.lerp(bedC, 1 - ss(Math.hypot(x - POND.x, z - POND.z), 6.6, 8.6));
-        if (pondOn) c.lerp(dirtC, 0.7 * (1 - ss(Math.hypot(x - OLD_TREE.x, z - OLD_TREE.z), 3.5, 7)));
+        if (pondOn) c.lerp(dirtC, 0.7 * (1 - ss(Math.hypot(x - OLD_TREE.x, z - OLD_TREE.z), 5, 8.5)));
         colors.push(c.r, c.g, c.b);
       }
       terrainGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
@@ -951,8 +953,8 @@
     }
 
     // ===== 물체: 연못과 보호수 (2단계) =====
-    const pond = new THREE.Group(), oldTree = new THREE.Group();
-    const oldOb = { x: 9999, z: 9999, r: 1.7 };   // 보호수 줄기 (2단계에만 제자리에)
+    const pond = new THREE.Group(), oldTree = new THREE.Group(), oldLeaves = [];
+    const oldOb = { x: 9999, z: 9999, r: 2.0 };   // 보호수 줄기 (2단계에만 제자리에)
     obstacles.push(oldOb);
     {
       const rng = mulberry32(77), mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95, flatShading: true });
@@ -971,34 +973,48 @@
         put(pond, new THREE.CylinderGeometry(0.025, 0.035, hh, 5), reed, x, hh / 2 - 0.3, z);
         if (i % 2) put(pond, new THREE.CylinderGeometry(0.08, 0.08, 0.35, 7), cat, x, hh - 0.3, z);
       }
-      // 보호수: 오래된 느티나무. 굵은 줄기 · 넓게 퍼진 가지 · 울타리 · 안내석
-      const bark = mat(0x6e5843), leaves = [mat(0x4c9440), mat(0x5fa84a), mat(0x3f8238)];
-      put(oldTree, new THREE.CylinderGeometry(1.0, 1.55, 6, 11), bark, 0, 3, 0);
-      for (let i = 0; i < 7; i++) {                       // 땅 위로 드러난 뿌리
-        const a = i * 0.9, o = put(oldTree, new THREE.ConeGeometry(0.5, 2.4, 6), bark, Math.cos(a) * 1.5, 0.35, Math.sin(a) * 1.5);
-        o.rotation.set(Math.sin(a) * 1.05, 0, -Math.cos(a) * 1.05);
-      }
+      // 보호수: 원주 반계리 은행나무의 여름 모습을 본뜸
+      // 짧고 굵은 밑동에서 여러 줄기가 부채처럼 갈라지고, 잎은 땅 가까이까지 둥글게 내려옴
+      const bark = mat(0x8a7358);
+      put(oldTree, new THREE.LatheGeometry([[2.7, -0.3], [2.3, 0.15], [1.95, 0.6], [1.75, 1.2], [1.7, 1.9], [1.5, 2.6], [0, 2.9]].map(p => new THREE.Vector2(...p)), 14), bark, 0, 0, 0);   // 뿌리목은 완만하게 퍼짐
       const upv = new THREE.Vector3(0, 1, 0);
-      for (let i = 0; i < 7; i++) {
-        const a = i * 0.9 + 0.4, dir = new THREE.Vector3(Math.cos(a), 0.75, Math.sin(a)).normalize(), L = 5.2;
-        const b = put(oldTree, new THREE.CylinderGeometry(0.22, 0.55, L, 7), bark, dir.x * L / 2, 5.4 + dir.y * L / 2, dir.z * L / 2);
-        b.quaternion.setFromUnitVectors(upv, dir);
-        put(oldTree, new THREE.IcosahedronGeometry(3 + rng() * 0.8, 1), leaves[i % 3], Math.cos(a) * 5.4, 9.2 + rng() * 1.2, Math.sin(a) * 5.4).scale.y = 0.72;
+      const limb = (from, to, r0, r1) => {
+        const d = to.clone().sub(from), b = put(oldTree, new THREE.CylinderGeometry(r1, r0, d.length(), 7), bark, 0, 0, 0);
+        b.position.copy(from).addScaledVector(d, 0.5); b.quaternion.setFromUnitVectors(upv, d.normalize());
+      };
+      for (let i = 0; i < 11; i++) {
+        const a = i * 2.4, out = i < 3 ? 1.6 : 3.2 + (i % 3) * 0.9, up = i < 3 ? 10 : 8.6 - (i % 3) * 1.5;
+        limb(new THREE.Vector3(Math.cos(a) * 0.8, 1.9, Math.sin(a) * 0.8), new THREE.Vector3(Math.cos(a) * out, up, Math.sin(a) * out), 0.6, 0.2);
       }
-      put(oldTree, new THREE.IcosahedronGeometry(4.6, 1), leaves[1], 0, 12, 0).scale.y = 0.75;
-      const wood = mat(0x9a7850);
-      for (let i = 0; i < 14; i++) {                      // 낮은 울타리 (넘어 다닐 수 있음)
-        const a = i / 14 * 6.283, n = 3.9;
-        if (i === 3 || i === 10) continue;
-        put(oldTree, new THREE.CylinderGeometry(0.09, 0.09, 0.8, 6), wood, Math.cos(a) * n, 0.4, Math.sin(a) * n);
+      const wood = mat(0x7a6248);
+      for (let i = 0; i < 6; i++) {                       // 옆으로 길게 늘어진 가지와 받침대
+        const a = i * 1.047 + 0.3, x = Math.cos(a), z = Math.sin(a);
+        limb(new THREE.Vector3(x * 1.1, 2.1, z * 1.1), new THREE.Vector3(x * 6.6, 4.1, z * 6.6), 0.42, 0.14);
+        limb(new THREE.Vector3(x * 5.4, -0.2, z * 5.4), new THREE.Vector3(x * 5.2, 3.6, z * 5.2), 0.09, 0.09);
       }
-      const rail = put(oldTree, new THREE.TorusGeometry(3.9, 0.05, 5, 42), wood, 0, 0.62, 0); rail.rotation.x = Math.PI / 2;
+      // 잎: 위로 솟은 작은 뭉치를 둥근 지붕 모양으로 쌓음
+      const heaps = [[], [], []], q = new THREE.Object3D();
+      const heap = (x, y, z, r) => { q.position.set(x, y, z); q.rotation.set((rng() - 0.5) * 0.4, rng() * 6, (rng() - 0.5) * 0.4); q.scale.set(r, r * (1.25 + rng() * 0.5), r); q.updateMatrix(); heaps[Math.floor(rng() * 3)].push(q.matrix.clone()); };
+      for (const [y, ring, n, r] of [[5.2, 6.8, 24, 1.15], [6.7, 7.3, 26, 1.25], [8.3, 7.0, 25, 1.3], [9.9, 6.2, 22, 1.3], [11.5, 4.9, 17, 1.3], [12.9, 3.3, 11, 1.25], [14.1, 1.5, 6, 1.2]])
+        for (let k = 0; k < n; k++) { const a = (k + rng() * 0.6) / n * 6.283, d = ring * (0.86 + rng() * 0.24); heap(Math.cos(a) * d, y + (rng() - 0.5) * 1.1, Math.sin(a) * d, r * (0.85 + rng() * 0.3)); }
+      for (let k = 0; k < 7; k++) heap(Math.cos(k * 1.047) * (k ? 3.6 : 0), k ? 8.6 : 10, Math.sin(k * 1.047) * (k ? 3.6 : 0), 2.5);   // 속을 채움
+      [0x5d8c2f, 0x74a63a, 0x4b7828].forEach((c, k) => {
+        const m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.95, flatShading: true, transparent: true });
+        const o = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), m, heaps[k].length);
+        heaps[k].forEach((mm, n) => o.setMatrixAt(n, mm));
+        o.castShadow = o.receiveShadow = true; oldTree.add(o); oldLeaves.push(m);
+      });
+      for (let i = 0; i < 22; i++) {                      // 둘레의 낮은 울타리 (넘어 다닐 수 있음)
+        const a = i / 22 * 6.283;
+        put(oldTree, new THREE.CylinderGeometry(0.08, 0.08, 0.75, 6), wood, Math.cos(a) * 6.4, 0.3, Math.sin(a) * 6.4);
+      }
+      const rail = put(oldTree, new THREE.TorusGeometry(6.4, 0.05, 5, 48), wood, 0, 0.58, 0); rail.rotation.x = Math.PI / 2;
       const c = document.createElement('canvas'); c.width = 256; c.height = 160;
       const g = c.getContext('2d'); g.fillStyle = '#d9d2c0'; g.fillRect(0, 0, 256, 160); g.fillStyle = '#3a3226'; g.textAlign = 'center';
       g.font = 'bold 64px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif'; g.fillText('보호수', 128, 78);
-      g.font = '30px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif'; g.fillText('느티나무', 128, 126);
+      g.font = '30px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif'; g.fillText('은행나무', 128, 126);
       const face = new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(c), roughness: 1 }); face.map.colorSpace = THREE.SRGBColorSpace;
-      const sign = put(oldTree, new THREE.BoxGeometry(1.9, 1.2, 0.25), [stone, stone, stone, stone, face, face], 3.6, 0.85, 3.6);
+      const sign = put(oldTree, new THREE.BoxGeometry(1.9, 1.2, 0.25), [stone, stone, stone, stone, face, face], 5.3, 0.75, 5.3);
       sign.rotation.y = Math.PI / 4;
     }
     pond.visible = oldTree.visible = false;
@@ -1246,7 +1262,7 @@
     function setLand(on, withPond) {
       if (valleyOn === on && pondOn === withPond) return;
       valleyOn = on; pondOn = false;
-      if (withPond) { POND.h = rawHeight(POND.x, POND.z); pondOn = true; }
+      if (withPond) { POND.h = rawHeight(POND.x, POND.z); OLD_TREE.h = rawHeight(OLD_TREE.x, OLD_TREE.z); pondOn = true; }
       pond.visible = oldTree.visible = withPond;
       pond.position.set(POND.x, POND.h, POND.z);
       oldTree.position.set(OLD_TREE.x, heightAt(OLD_TREE.x, OLD_TREE.z) - 0.1, OLD_TREE.z);
@@ -2029,6 +2045,10 @@
           starDrop.scale.setScalar(9 - k * 4);
         }
         polaris.material.rotation = Math.sin(t * 0.6) * 0.12;
+      }
+      if (oldTree.visible) {   // 보호수 밑으로 들어가면 잎이 비쳐 보여서 앞이 가리지 않음
+        const d = Math.hypot(camera.position.x - OLD_TREE.x, camera.position.z - OLD_TREE.z), k = 0.22 + 0.78 * ss(d, 11, 15);
+        for (const m of oldLeaves) { m.opacity = k; m.depthWrite = k > 0.95; }
       }
       if (moon.visible) {   // 초승달은 해가 지면서 또렷해지고, 멀리 있어서 늘 같은 쪽에 보임
         moon.position.set(P.x - 40, P.y + 15.5, P.z + 80);
